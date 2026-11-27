@@ -24,6 +24,25 @@ análise/extração nativas usam OpenCV e NumPy; prévias GeoTIFF usam GDAL quan
 disponível. O modo Podman reutiliza ferramentas da imagem para análise e
 extração, dispensando instalar o ODM no Python do servidor.
 
+## Planejamento de voo e DJI RC 2
+
+Em **Planejar um voo**, delimite uma área convexa no mapa e gere faixas e pontos
+de fotografia por altura ou GSD desejado. A localização pode ser sugerida pelos
+geodados/GPS da pasta ou pelo primeiro ponto de uma missão criada no RC 2.
+Esse ponto do controle serve somente para centralizar o mapa.
+
+Os planos podem ser salvos e reabertos por levantamento, com exportação JSON,
+GeoJSON, KML e KMZ experimental para Mini 4 Pro + DJI RC 2 + DJI Fly.
+Para enviar ao controle, crie uma missão no DJI Fly, leia sua pasta no Paralaxe,
+gere e revise o plano e use **Enviar ao RC 2**. O envio substitui os pontos da
+missão associada, mantém o UUID, faz backup local e confere a gravação.
+Salvar no projeto e baixar arquivos são ações independentes do envio ao RC 2.
+
+O fluxo de interface foi confirmado pelo usuário em 27/11/2026; execução em voo,
+disparos e qualidade fotogramétrica ainda precisam de validação específica.
+Consulte o [guia de planejamento e envio](gui/README.md#planejamento-de-voo-no-mapa)
+e o [estado da especificação](gui/PARALAXE-ESP-FLIGHT-001-v0.1.0.md).
+
 ## Integração com o ODM
 
 Parâmetros: https://docs.opendronemap.org/arguments/ . O contrato é composto

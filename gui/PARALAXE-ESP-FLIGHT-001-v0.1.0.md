@@ -3,9 +3,9 @@
 **Especificação Técnico-Científica e Plano Diretor de Planejamento, Aquisição e Avaliação Fotogramétrica**
 
 - **Documento:** `PARALAXE-ESP-FLIGHT-001-v0.1.0.md`
-- **Branch:** `feat/local-gui`
-- **Referência de base:** commit `b0cd6260` (e alterações locais da GUI em `gui/`)
-- **Escopo:** pasta `gui/` (nenhuma alteração no núcleo fotogramétrico do ODM em `opendm/` ou `stages/`)
+- **Estado revisado em:** 27/11/2026, branch `main` do repositório independente PARALAXE
+- **Escopo atual:** aplicação em `gui/`; motor ODM externo em container ou instalação nativa
+- **Natureza:** especificação e plano diretor; itens futuros estão identificados abaixo
 - **Equipamento-alvo inicial:** DJI Mini 4 Pro + DJI RC 2 (adaptador isolado)
 
 ---
@@ -14,12 +14,12 @@
 
 1. **Separação em três camadas:**
    - **Científica e geométrica:** modelo físico de câmera, GSD horizontal/vertical, footprint, sobreposição, cadência, borramento por movimento (*motion blur*) e cobertura.
-   - **Operacional:** autonomia conservadora (`20–25 min`), limite de waypoints (`200` no DJI Fly), área de estudo vs área autorizada de voo, referência vertical explícita e alertas regulatórios (SARPAS / teto de `120 m`).
-   - **Adaptador de equipamento:** tradução isolada para formato proprietário (`.kmz` WPML em `gui/flight_dji.py`), permitindo suporte futuro a outros drones sem alterar o motor.
+   - **Operacional:** autonomia conservadora (`20–25 min`), limite do exportador (`200` pontos), área de estudo vs área autorizada de voo, referência vertical explícita e alertas regulatórios (SARPAS / teto de `120 m`).
+   - **Adaptador de equipamento:** tradução isolada para formato proprietário (`.kmz` WPML em `gui/flight_plan.py`, associação/envio em `gui/controller_mission.py`), permitindo suporte futuro a outros drones sem alterar o motor.
 2. **Offline-first e zero dependências externas obrigatórias:** cálculo geométrico e geração de missões usam apenas a biblioteca padrão do Python (`math`, `json`, `zipfile`, `xml.etree.ElementTree`). Leitura de metadados (`preview.py`) e análise de imagens (`preflight.py`) continuam usando `Pillow`/container conforme já implementado.
-3. **Independência entre ferramentas (`sources.js` / `tool_context`):** o planejador deve operar em 4 estados de projeto:
+3. **Independência entre ferramentas (`sources.js` / `tool_context`):** estados previstos e atuais:
    - Sem projeto (elaboração livre de missão);
-   - Projeto somente com planejamento (`flight_plan/mission.json`, sem `images/`);
+   - Projeto somente com planejamento, sem `images/`: previsto; a biblioteca atual exige um levantamento com `images/` (pode estar vazio);
    - Projeto com fotografias (`images/`, apto à análise e ao ODM);
    - Projeto processado (apto à comparação Planejado × Adquirido × Reconstruído).
 4. **Reaproveitamento da base existente:**
@@ -64,7 +64,7 @@ Sejam `H > 0` (altura em metros na referência vertical declarada), `s_w, s_h > 
   (usando o eixo mais restritivo para garantir $\max(\text{GSD}_h, \text{GSD}_v) \le \text{GSD}_{\text{alvo}}$).
 
 ### 2.3 Referência Vertical e CRS
-- **Referência vertical explícita:** `relative_to_takeoff` (padrão DJI Fly), `agl` (somente com DEM em `PATCH-010`) ou `msl`. Nunca tratar `relative_to_takeoff` como AGL real em terreno ondulado sem aviso explícito.
+- **Referência vertical explícita:** `relative_to_takeoff` (padrão DJI Fly), `agl` (estimativa para terreno plano; acompanhamento por DEM previsto em `PATCH-010`) ou `msl`. Nunca tratar `relative_to_takeoff` como AGL real em terreno ondulado sem aviso explícito.
 - **CRS:** geometria persistida em `EPSG:4326` (WGS84). Projeção métrica local no plano tangente ao centroide da área de estudo, válida para levantamentos locais de pequeno/médio porte.
 
 ---
@@ -75,18 +75,21 @@ Sejam `H > 0` (altura em metros na referência vertical declarada), `s_w, s_h > 
 <projeto>/
 ├── flight_plan/
 │   └── <campanha>/
+│       ├── settings.json           # parâmetros reabertos pela interface e modelo RC opcional
 │       ├── mission.json            # registro principal versionado
-│       ├── study_area.geojson
-│       ├── flight_area.geojson
 │       ├── planned_route.geojson
 │       ├── mission.kml
-│       ├── mission.kmz
-│       └── acquisition_report.json
+│       ├── mission.kmz             # quando compatível com o exportador
+│       └── acquisition_report.json # previsto, não gerado atualmente
 ├── images/
 └── ... (produtos ODM)
 ```
 
-O `mission.json` registra: `schema_version`, `mission_id`, `created_at`, `camera` (perfil + proveniência + incerteza), `vertical_reference`, `crs`, `parameters` (direto/inverso, sobreposições, velocidade, cadência), `estimates` (GSD, footprint, fotos, tempo, baterias), `warnings` e `compatibility` (`V0`–`V6`).
+O `mission.json` registra: `schema_version`, `mission_id`, `created_at`, `camera` (perfil + proveniência + incerteza), `vertical_reference`, `crs`, `parameters` (direto/inverso, sobreposições, velocidade, cadência), `estimates` (GSD, footprint, fotos, tempo, baterias), `warnings`. Os níveis `V0`–`V6` são um contrato de validação; o campo
+`compatibility` ainda não é persistido. `settings.json` guarda a área, parâmetros e
+modelo do controle para reabertura; salvar com o mesmo nome atualiza o plano.
+Arquivos separados `study_area.geojson`/`flight_area.geojson` estão previstos;
+a exportação atual agrega área, rota e waypoints em `planned_route.geojson`.
 
 ---
 
@@ -104,6 +107,31 @@ O `mission.json` registra: `schema_version`, `mission_id`, `created_at`, `camera
 
 ---
 
+### Evidência registrada em 27/11/2026
+
+- `V0`: coberto por testes de ZIP/XML, índices e ações.
+- `V1`: estrutura comparada com KMZ real do RC 2, usando assinatura anonimizada
+  em `gui/fixtures/dji_rc2_structure.json`.
+- Fluxo de interface e associação à missão de teste confirmado pelo usuário.
+  Isso não estabelece automaticamente `V2` ou `V3` sem inspeção registrada no DJI Fly.
+- `V2`–`V6`: sem evidência específica suficiente nesta sessão para declarar conclusão.
+
+### Fluxo implementado de associação e envio
+
+Cria-se uma missão no DJI Fly, lê-se sua pasta/arquivo por MTP/GVFS ou uma cópia
+KMZ no Paralaxe e gera-se a nova grade. O ponto inicial do modelo centraliza o
+mapa, sem entrar na área ou na rota. O KMZ preparado mantém UUID, metadados e
+configurações de término/perda de sinal, substituindo os waypoints antigos.
+O envio direto exige ler o caminho da missão no controle e clicar em
+**Enviar ao RC 2**; faz backup local, verifica bytes e tenta restaurar após erro.
+Salvar localmente e baixar um KMZ não enviam a missão ao dispositivo.
+
+O exportador usa altura relativa à decolagem, perfis Mini 4 Pro, 5–120 m,
+até 15 m/s e até 200 pontos. Inclui parada, gimbal a −90°, espera e disparo
+por ponto. A divisão automática de missões continua pendente. Tempos/baterias
+da prévia excluem paradas e retorno; os detalhes operacionais estão no
+[guia](README.md#planejamento-de-voo-no-mapa).
+
 ## 5. Plano Diretor e Checklist de Entregas
 
 - **Marco 000 — Fundamentação**
@@ -116,9 +144,9 @@ O `mission.json` registra: `schema_version`, `mission_id`, `created_at`, `camera
   - [x] `FLIGHT-PATCH-003`: Interface autônoma em `planning.js` (sem exigir projeto/pasta/fotos)
   - [x] `FLIGHT-PATCH-005A`: Persistência `mission.json` e exportação `KML` / `GeoJSON`
 - **Marco 002 — Integração DJI (Trilha Paralela)**
-  - [ ] `FLIGHT-EXP-001`: Análise de `.kmz` nativo extraído do DJI RC 2 (`gui/fixtures/dji/`)
+  - [x] `FLIGHT-EXP-001`: Análise de KMZ nativo do RC 2 e assinatura estrutural anonimizada (`gui/fixtures/dji_rc2_structure.json`)
   - [ ] `FLIGHT-PATCH-004`: Validação operacional, autonomia (`20–25 min`) e divisão por `200` waypoints
-  - [ ] `FLIGHT-PATCH-006`: Adaptador `gui/flight_dji.py` (condicionado ao `EXP-001`)
+  - [x] `FLIGHT-PATCH-006`: Exportador experimental e associação/envio em `gui/flight_plan.py` e `gui/controller_mission.py` (validação em campo pendente)
   - [ ] `FLIGHT-EXP-002`: Validação em campo (níveis `V2`–`V6`)
 - **Marco 003 — Avaliação Fotogramétrica (3 Níveis)**
   - [ ] `FLIGHT-PATCH-007`: Planejado × Adquirido (`gui/flight_analysis.py` + `gui/preflight.py`)

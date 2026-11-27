@@ -462,6 +462,7 @@ def plan_grid(camera, polygon, altitude_m=None, target_gsd_cm=None, front_overla
     waypoints_local = []
     photo_points_local = []
     flight_lines = []
+    photo_line_counts = []
     photo_spacing = base['photo_spacing_m']
 
     for idx, v_val in enumerate(v_positions):
@@ -481,6 +482,7 @@ def plan_grid(camera, polygon, altitude_m=None, target_gsd_cm=None, front_overla
 
         seg_len = abs(u_b - u_a)
         n_photos = max(1, math.floor(seg_len / photo_spacing) + 1)
+        photo_line_counts.append(n_photos)
         direction = 1.0 if u_b >= u_a else -1.0
         for j in range(n_photos):
             u_p = u_a + direction * min(seg_len, j * photo_spacing)
@@ -525,6 +527,7 @@ def plan_grid(camera, polygon, altitude_m=None, target_gsd_cm=None, front_overla
         'battery_safe_seconds': battery_s,
         'waypoints': waypoints_wgs84,
         'flight_lines': flight_lines,
+        'photo_line_counts': photo_line_counts,
         'photo_points': photo_points_wgs84,
         'warnings': warnings,
     })
@@ -649,3 +652,153 @@ def mission_to_kml(plan, name='missao-001'):
 
     ET.indent(kml, space='  ')
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(kml, encoding='unicode')
+
+
+def mission_to_dji_kmz(plan, name='missao-001'):
+    """Experimental DJI Fly Mini 4 Pro mission; hardware acceptance is unverified.
+
+    Stops at photo locations; waits the camera interval before each single shot.
+    Route endpoints are retained so the serpentine connectors stay unchanged.
+    Matches the metadata-only template and waypoint fields in an RC 2 sample.
+    """
+    import io
+    import zipfile
+
+    if plan['vertical_reference'] != 'relative_to_takeoff':
+        raise ValueError('KMZ DJI exige altura relativa à decolagem. Selecione essa referência vertical.')
+    if not plan['camera']['profile_id'].startswith('dji-mini-4-pro-'):
+        raise ValueError('KMZ DJI disponível somente para os perfis Mini 4 Pro.')
+    if not 5 <= plan['altitude_m'] <= 120:
+        raise ValueError('Exportador KMZ limitado a alturas de 5 a 120 m relativas à decolagem.')
+    if not 0 < plan['speed_ms'] <= 15:
+        raise ValueError('Exportador KMZ limitado a velocidades de até 15 m/s.')
+
+    origin = plan['projection_origin']
+    proj = LocalProjection(origin['lon'], origin['lat'])
+    points = []
+    photo_index = 0
+    for line_index, (start, end) in enumerate(plan['flight_lines']):
+        b = proj.to_local(*end)
+        count = plan['photo_line_counts'][line_index]
+        # Use the planner's original coordinates to avoid floating point drift.
+        photos = plan['photo_points'][photo_index:photo_index + count]
+        photo_index += count
+        if not photos:
+            raise ValueError('Plano sem pontos de fotografia válidos.')
+        points.extend((pt, True) for pt in photos)
+        if math.hypot(*(x - y for x, y in zip(proj.to_local(*photos[-1]), b))) > 0.05:
+            points.append((end, False))
+    if photo_index != len(plan['photo_points']):
+        raise ValueError('Pontos de fotografia inconsistentes com as faixas do plano.')
+    if not 2 <= len(points) <= 200:
+        raise ValueError(f'KMZ requer entre 2 e 200 pontos neste exportador ({len(points)} gerados). Reduza a área ou a sobreposição e gere missões menores.')
+
+    kml_ns = 'http://www.opengis.net/kml/2.2'
+    wpml_ns = 'http://www.uav.com/wpmz/1.0.2'
+    ET.register_namespace('', kml_ns)
+    ET.register_namespace('wpml', wpml_ns)
+
+    def add(parent, key, value=None, wp=True):
+        node = ET.SubElement(parent, f'{{{wpml_ns if wp else kml_ns}}}{key}')
+        if value is not None:
+            node.text = str(value)
+        return node
+
+    def serialize(root):
+        ET.indent(root, space='  ')
+        return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+    def document(template):
+        root = ET.Element(f'{{{kml_ns}}}kml')
+        doc = add(root, 'Document', wp=False)
+        if template:
+            add(doc, 'author', 'fly')
+            timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+            add(doc, 'createTime', timestamp)
+            add(doc, 'updateTime', timestamp)
+        cfg = add(doc, 'missionConfig')
+        for key, value in [('flyToWaylineMode', 'safely'), ('finishAction', 'goHome'),
+                           ('exitOnRCLost', 'executeLostAction'), ('executeRCLostAction', 'goBack'),
+                           ('globalTransitionalSpeed', plan['speed_ms'])]:
+            add(cfg, key, value)
+        drone = add(cfg, 'droneInfo')
+        add(drone, 'droneEnumValue', 68)
+        add(drone, 'droneSubEnumValue', 0)
+        # DJI Fly RC 2 uses a metadata-only template; the route is in waylines.
+        if template:
+            return serialize(root)
+        folder = add(doc, 'Folder', wp=False)
+        add(folder, 'templateId', 0)
+        add(folder, 'executeHeightMode', 'relativeToStartPoint')
+        add(folder, 'waylineId', 0)
+        add(folder, 'distance', round(plan['total_distance_m'], 3))
+        # Lower bound: travel plus camera waits, excludes acceleration and RTH.
+        add(folder, 'duration', round(plan['estimated_flight_time_s'] +
+                                     plan['estimated_photos'] * plan['camera']['min_interval_s'], 3))
+        add(folder, 'autoFlightSpeed', plan['speed_ms'])
+        for index, ((lon, lat), photograph) in enumerate(points):
+            pm = add(folder, 'Placemark', wp=False)
+            pt = add(pm, 'Point', wp=False)
+            add(pt, 'coordinates', f'{lon:.9f},{lat:.9f}', wp=False)
+            add(pm, 'index', index)
+            add(pm, 'executeHeight', plan['altitude_m'])
+            add(pm, 'waypointSpeed', plan['speed_ms'])
+            # Heading is a bearing clockwise from north, normalized to [-180, 180].
+            current = proj.to_local(lon, lat)
+            other_index = index + 1 if index + 1 < len(points) else index - 1
+            other = proj.to_local(*points[other_index][0])
+            dx, dy = other[0] - current[0], other[1] - current[1]
+            if other_index < index:
+                dx, dy = -dx, -dy
+            angle = math.degrees(math.atan2(dx, dy))
+            heading = add(pm, 'waypointHeadingParam')
+            for key, value in [('waypointHeadingMode', 'smoothTransition'),
+                               ('waypointHeadingAngle', round(angle, 6)),
+                               ('waypointPoiPoint', '0.000000,0.000000,0.000000'),
+                               ('waypointHeadingAngleEnable', 1),
+                               ('waypointHeadingPathMode', 'followBadArc'),
+                               ('waypointHeadingPoiIndex', 0)]:
+                add(heading, key, value)
+            turn = add(pm, 'waypointTurnParam')
+            add(turn, 'waypointTurnMode', 'toPointAndStopWithContinuityCurvature')
+            add(turn, 'waypointTurnDampingDist', 0)
+            add(pm, 'useStraightLine', 0)
+            if photograph:
+                group = add(pm, 'actionGroup')
+                for key, value in [('actionGroupId', index + 1), ('actionGroupStartIndex', index),
+                                   ('actionGroupEndIndex', index), ('actionGroupMode', 'sequence')]:
+                    add(group, key, value)
+                trigger = add(group, 'actionTrigger')
+                add(trigger, 'actionTriggerType', 'reachPoint')
+                # Explicit gimbal action matches the RC 2 sample; waits and shots
+                # are mapping additions, absent from the supplied video mission.
+                for action_id, function in enumerate(('gimbalRotate', 'hover', 'takePhoto'), start=1):
+                    action = add(group, 'action')
+                    add(action, 'actionId', action_id)
+                    add(action, 'actionActuatorFunc', function)
+                    param = add(action, 'actionActuatorFuncParam')
+                    if function == 'gimbalRotate':
+                        for key, value in [('gimbalHeadingYawBase', 'aircraft'),
+                                           ('gimbalRotateMode', 'absoluteAngle'),
+                                           ('gimbalPitchRotateEnable', 1), ('gimbalPitchRotateAngle', -90),
+                                           ('gimbalRollRotateEnable', 0), ('gimbalRollRotateAngle', 0),
+                                           ('gimbalYawRotateEnable', 0), ('gimbalYawRotateAngle', 0),
+                                           ('gimbalRotateTimeEnable', 0), ('gimbalRotateTime', 0),
+                                           ('payloadPositionIndex', 0)]:
+                            add(param, key, value)
+                    elif function == 'hover':
+                        add(param, 'hoverTime', plan['camera']['min_interval_s'])
+                    else:
+                        add(param, 'payloadPositionIndex', 0)
+                        add(param, 'useGlobalPayloadLensIndex', 0)
+            gimbal = add(pm, 'waypointGimbalHeadingParam')
+            # In the RC 2 sample these are zero; pitch is set by gimbalRotate.
+            add(gimbal, 'waypointGimbalPitchAngle', 0)
+            add(gimbal, 'waypointGimbalYawAngle', 0)
+        return serialize(root)
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('wpmz/template.kml', document(True))
+        archive.writestr('wpmz/waylines.wpml', document(False))
+    return buffer.getvalue()

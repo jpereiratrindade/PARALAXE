@@ -22,10 +22,11 @@ from http.cookies import SimpleCookie, CookieError
 from urllib.parse import urlsplit, parse_qs
 if __package__:
     from .cleanup import CleanupManager
-    from . import flight_plan
+    from . import flight_plan, controller_mission
 else:
     from cleanup import CleanupManager
     import flight_plan
+    import controller_mission
 
 ROOT = Path(__file__).resolve().parents[1]
 # Optional external native installation; container mode needs no ODM checkout.
@@ -639,10 +640,89 @@ class Workspace:
             kwargs['altitude_m'] = data.get('altitude_m')
         return flight_plan.plan_grid(camera, polygon, **kwargs)
 
+    def flight_plan_location(self, data):
+        if __package__:
+            from .planning_location import location_hint
+        else:
+            from planning_location import location_hint
+        root = self.project_path(data.get('project'))
+        preferred = [root / 'photo_positions.geojson', root / 'boundary.geojson']
+        candidates = preferred + sorted(root.glob('*.geojson')) + sorted(root.glob('*.kml'))
+        visited = set()
+        for path in candidates[:32]:
+            if path in visited:
+                continue
+            visited.add(path)
+            hint = location_hint(path)
+            if hint:
+                return {'location': hint}
+        photos = [item['name'] for item in self.media_list(data.get('project')) if item['kind'] == 'photo']
+        for name in photos[:8]:
+            try:
+                metadata = self.planning(data.get('project'), name)
+            except ValueError:
+                continue
+            gps = metadata.get('gps', {})
+            lat, lon = gps.get('latitude'), gps.get('longitude')
+            if (type(lat) in (int, float) and type(lon) in (int, float)
+                    and math.isfinite(lat) and math.isfinite(lon)
+                    and -85 <= lat <= 85 and -180 <= lon <= 180):
+                return {'location': {'center': {'lat': lat, 'lon': lon}, 'source': name + ' · GPS EXIF', 'points': 1}}
+        return {'location': None}
+
+    def flight_plan_list(self, data):
+        project_root = self.project_path(data.get('project'))
+        library = project_root / 'flight_plan'
+        if library.is_symlink():
+            raise ValueError('Pasta de planos inválida.')
+        plans = []
+        if library.is_dir():
+            for folder in sorted(library.iterdir()):
+                config = folder / 'settings.json'
+                if folder.is_symlink() or config.is_symlink() or not config.is_file():
+                    continue
+                if config.stat().st_size > 4000000:
+                    continue
+                try:
+                    settings = json.loads(config.read_text(encoding='utf-8'))
+                    if not isinstance(settings, dict):
+                        continue
+                    self.flight_plan_preview(settings)
+                    plans.append({'name': folder.name, 'settings': settings,
+                                  'modified': config.stat().st_mtime})
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+        return {'plans': plans}
+
+    def flight_plan_controller_model(self, data):
+        if data.get('path'):
+            filename, raw, target_path = controller_mission.read_path(data['path'])
+        else:
+            target_path = None
+            raw, filename = controller_mission.from_payload(data)
+        info = controller_mission.inspect_model(raw, filename)
+        return dict(info, target_path=target_path, content=base64.b64encode(raw).decode('ascii'))
+
+    def flight_plan_install(self, data):
+        model = data.get('controller_model')
+        if not isinstance(model, dict) or not model.get('target_path'):
+            raise ValueError('Leia o modelo pela pasta do controle antes de enviar. Selecionar uma cópia local não define o destino no RC 2.')
+        plan = self.flight_plan_preview(data)
+        kmz, filename = self.flight_plan_kmz(plan, data, data.get('name', 'missao-001'))
+        return controller_mission.install(kmz, model['target_path'], filename)
+
+    def flight_plan_kmz(self, plan, data, name):
+        kmz = flight_plan.mission_to_dji_kmz(plan, name=name)
+        if data.get('controller_model'):
+            raw, filename = controller_mission.from_payload(data['controller_model'])
+            kmz, info = controller_mission.prepare(kmz, raw, filename)
+            return kmz, info['filename']
+        return kmz, f'{name}.kmz'
+
     def flight_plan_export(self, data):
         plan = self.flight_plan_preview(data)
         fmt = data.get('format', 'json')
-        if fmt not in ('json', 'geojson', 'kml'):
+        if fmt not in ('json', 'geojson', 'kml', 'kmz'):
             raise ValueError('Formato de exportação inválido.')
         name = str(data.get('name') or 'missao-001').strip()
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}', name):
@@ -652,7 +732,11 @@ class Workspace:
         geojson = flight_plan.mission_to_geojson(plan, name=name)
         kml = flight_plan.mission_to_kml(plan, name=name)
 
-        if fmt == 'json':
+        if fmt == 'kmz':
+            kmz, filename = self.flight_plan_kmz(plan, data, name)
+            content = base64.b64encode(kmz).decode('ascii')
+            mime = 'application/vnd.google-earth.kmz'
+        elif fmt == 'json':
             content, filename, mime = json.dumps(mission, ensure_ascii=False, indent=2), f'{name}.mission.json', 'application/json'
         elif fmt == 'geojson':
             content, filename, mime = json.dumps(geojson, ensure_ascii=False, indent=2), f'{name}.geojson', 'application/geo+json'
@@ -672,18 +756,36 @@ class Workspace:
             target_dir = (project_root / 'flight_plan' / name).resolve()
             if not target_dir.is_relative_to(project_root):
                 raise ValueError('Caminho inválido para salvar missão.')
+            if (project_root / 'flight_plan').is_symlink() or (project_root / 'flight_plan' / name).is_symlink():
+                raise ValueError('Pasta de planos inválida.')
             target_dir.mkdir(parents=True, exist_ok=True)
+            if any((target_dir / file).is_symlink() for file in ('settings.json', 'mission.json', 'planned_route.geojson', 'mission.kml', 'mission.kmz')):
+                raise ValueError('Arquivo de plano inválido.')
             (target_dir / 'mission.json').write_text(json.dumps(mission, ensure_ascii=False, indent=2), encoding='utf-8')
             (target_dir / 'planned_route.geojson').write_text(json.dumps(geojson, ensure_ascii=False, indent=2), encoding='utf-8')
             (target_dir / 'mission.kml').write_text(kml, encoding='utf-8')
+            if fmt == 'kmz':
+                (target_dir / 'mission.kmz').write_bytes(base64.b64decode(content))
+            settings = {k: v for k, v in data.items() if k not in ('save_to_project', 'project', 'format', 'source')}
+            (target_dir / 'settings.json').write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding='utf-8')
+            kmz_warning = None
+            try:
+                kmz, _ = self.flight_plan_kmz(plan, data, name)
+            except ValueError as error:
+                kmz_warning = str(error)
+                (target_dir / 'mission.kmz').unlink(missing_ok=True)
+            else:
+                (target_dir / 'mission.kmz').write_bytes(kmz)
             saved_dir = str(target_dir)
 
         return {
             'filename': filename,
+            'encoding': 'base64' if fmt == 'kmz' else 'utf-8',
             'mime': mime,
             'content': content,
             'plan': plan,
             'saved_dir': saved_dir,
+            'kmz_warning': kmz_warning if saved_dir else None,
         }
 
     def media_path(self, project, name):
@@ -1280,8 +1382,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.connection.settimeout(60)
                 query = parse_qs(urlsplit(self.path).query)
                 return self.send(200, self.server.workspace.browser_upload_file(query.get('upload', [''])[0], query.get('name', [''])[0], self.rfile, length))
-            large_post = {'/api/local-upload-finish', '/api/flight-plan/preview', '/api/flight-plan/export'}
-            limit = 1024 * 1024 if self.path in large_post else 8192
+            large_post = {'/api/local-upload-finish', '/api/flight-plan/preview', '/api/flight-plan/export', '/api/flight-plan/controller-model', '/api/flight-plan/install'}
+            limit = (4 * 1024 * 1024 if self.path.startswith('/api/flight-plan/') else 1024 * 1024) if self.path in large_post else 8192
             if not 0 < length <= limit:
                 raise ValueError('Pedido inválido.')
             data = json.loads(self.rfile.read(length))
@@ -1312,10 +1414,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, workspace.tool_context(data).preflight(data))
             if self.path == '/api/planning':
                 return self.send(200, workspace.tool_context(data).planning(data.get('project'), data.get('file')))
+            if self.path == '/api/flight-plan/install':
+                return self.send(200, workspace.flight_plan_install(data))
+            if self.path == '/api/flight-plan/controller-model':
+                return self.send(200, workspace.flight_plan_controller_model(data))
+            if self.path == '/api/flight-plan/location':
+                return self.send(200, workspace.tool_context(data).flight_plan_location(data))
+            if self.path == '/api/flight-plan/list':
+                return self.send(200, workspace.tool_context(data).flight_plan_list(data))
             if self.path == '/api/flight-plan/preview':
                 return self.send(200, workspace.flight_plan_preview(data))
             if self.path == '/api/flight-plan/export':
-                return self.send(200, workspace.flight_plan_export(data))
+                return self.send(200, workspace.tool_context(data).flight_plan_export(data))
             if self.path == '/api/media-list':
                 return self.send(200, {'files': workspace.tool_context(data).media_list(data.get('project'))})
             if self.path == '/api/photo':

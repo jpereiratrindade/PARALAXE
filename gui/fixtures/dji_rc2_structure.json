@@ -1,0 +1,65 @@
+{
+  "description": "Structural signatures from a user-provided DJI RC 2 / Mini 4 Pro DJI Fly KMZ. Coordinates, identifiers and timestamps omitted.",
+  "template_document": [
+    "author",
+    "createTime",
+    "updateTime",
+    "missionConfig"
+  ],
+  "waylines_document": [
+    "missionConfig",
+    "Folder"
+  ],
+  "mission_config": [
+    "flyToWaylineMode",
+    "finishAction",
+    "exitOnRCLost",
+    "executeRCLostAction",
+    "globalTransitionalSpeed",
+    "droneInfo"
+  ],
+  "folder": [
+    "templateId",
+    "executeHeightMode",
+    "waylineId",
+    "distance",
+    "duration",
+    "autoFlightSpeed"
+  ],
+  "waypoint": [
+    "Point",
+    "index",
+    "executeHeight",
+    "waypointSpeed",
+    "waypointHeadingParam",
+    "waypointTurnParam",
+    "useStraightLine",
+    "waypointGimbalHeadingParam"
+  ],
+  "heading": [
+    "waypointHeadingMode",
+    "waypointHeadingAngle",
+    "waypointPoiPoint",
+    "waypointHeadingAngleEnable",
+    "waypointHeadingPathMode",
+    "waypointHeadingPoiIndex"
+  ],
+  "turn": [
+    "waypointTurnMode",
+    "waypointTurnDampingDist"
+  ],
+  "gimbal_rotate": [
+    "gimbalHeadingYawBase",
+    "gimbalRotateMode",
+    "gimbalPitchRotateEnable",
+    "gimbalPitchRotateAngle",
+    "gimbalRollRotateEnable",
+    "gimbalRollRotateAngle",
+    "gimbalYawRotateEnable",
+    "gimbalYawRotateAngle",
+    "gimbalRotateTimeEnable",
+    "gimbalRotateTime",
+    "payloadPositionIndex"
+  ],
+  "namespace": "http://www.uav.com/wpmz/1.0.2"
+}

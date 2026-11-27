@@ -91,3 +91,46 @@ p('mission-map-finish').addEventListener('click', () => {
 });
 p('mission-form').addEventListener('input', invalidateMissionMapPlan);
 p('mission-form').addEventListener('change', invalidateMissionMapPlan);
+
+let missionSuggestedLocation = null;
+let missionLocationSerial = 0;
+async function suggestMissionLocation(apply = false) {
+  const serial = ++missionLocationSerial;
+  const initialCenter = [p('mission-lat').value, p('mission-lon').value];
+  const project = p('planning-project').value || p('project').value;
+  if (!project) return;
+  missionSuggestedLocation = null;
+  try {
+    const result = await api('flight-plan/location', toolArguments('planning', {project}));
+    if (serial !== missionLocationSerial) return;
+    missionSuggestedLocation = result.location;
+    if (!result.location) {
+      p('mission-map-status').textContent = 'Pasta sem localização identificada em GeoJSON, KML ou nas primeiras 8 fotos. Informe o centro manualmente.';
+      return;
+    }
+    const hint = result.location;
+    if (!apply && (missionPolygon || missionMapDrawing || !p('mission-output').hidden || initialCenter[0] !== p('mission-lat').value || initialCenter[1] !== p('mission-lon').value)) {
+      p('mission-map-status').textContent = `Localização disponível em ${hint.source}. Use Sugerir localização pela pasta para centralizar sem alterar a área.`;
+      return;
+    }
+    p('mission-lat').value = hint.center.lat.toFixed(7);
+    p('mission-lon').value = hint.center.lon.toFixed(7);
+    if (!missionPolygon && !missionMapDrawing) invalidateMissionMapPlan();
+    if (hint.bounds && hint.bounds[0][0] !== hint.bounds[1][0] && hint.bounds[0][1] !== hint.bounds[1][1]) {
+      missionMap.fitBounds(hint.bounds, {padding: [30, 30], maxZoom: 18});
+    } else missionMap.setView([hint.center.lat, hint.center.lon], 17);
+    p('mission-map-status').textContent = `Localização sugerida por ${hint.source}. Revise no mapa e delimite a área de caracterização; os dados não definem o limite do voo.`;
+  } catch (error) {
+    if (serial === missionLocationSerial) p('mission-map-status').textContent = 'Não foi possível sugerir localização: ' + error.message;
+  }
+}
+p('mission-map-project').addEventListener('click', () => suggestMissionLocation(true));
+
+function locateControllerReference() {
+  const location = missionControllerModel?.location;
+  if (!location || !Number.isFinite(location.lat) || !Number.isFinite(location.lon)) return;
+  // Only move the viewport: never modify center fields, polygon or route layers.
+  ++missionLocationSerial;
+  missionMap.setView([location.lat, location.lon], 17);
+  p('mission-map-status').textContent = 'Mapa localizado pelo ponto de referência do RC 2. Esse ponto não foi adicionado à área nem à rota. Desenhe a área desejada no mapa.';
+}

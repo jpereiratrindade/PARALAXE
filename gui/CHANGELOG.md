@@ -4,6 +4,26 @@ Este histórico registra a aplicação independente; o histórico do motor OpenD
 permanece no Git e na documentação original. As funcionalidades abaixo foram
 implementadas em 26–27/11/2026. Para instruções e limites, consulte o [README](README.md).
 
+## 2026-11-27 — Planejamento no mapa e integração RC 2
+
+- Mapa OpenStreetMap/Leaflet local, desenho de áreas convexas, desfazer vértices,
+  visualização de percurso, início/fim e pontos de fotografia.
+- Localização sugerida por GeoJSON/KML da pasta, GPS EXIF ou ponto da missão RC.
+  O ponto do controle apenas centraliza o mapa e não entra no percurso exportado.
+- Biblioteca de planos por levantamento, com parâmetros editáveis e modelo DJI
+  persistidos em `settings.json`; reabertura e exportações JSON, GeoJSON, KML e KMZ.
+- Exportador experimental Mini 4 Pro / RC 2 / DJI Fly alinhado ao KMZ real do
+  controle, com parada, gimbal nadiral, espera e fotografia por ponto.
+- Leitura de modelo por pasta, arquivo local, caminho GVFS ou URI MTP, mantendo
+  UUID e configurações de término e perda de sinal da missão criada no DJI Fly.
+- Envio explícito ao RC 2, substituindo a missão de teste existente com backup
+  local, conferência SHA-256 e tentativa de restauração após falha.
+- Testes de estrutura anonimizada, persistência, referência de localização,
+  transporte binário e gravação/restauração simulada. Usuário confirmou o fluxo
+  de interface; voo, disparos reais e resultado fotogramétrico seguem pendentes.
+- Verificação desta entrega: 92 testes executados, 5 ignorados por condições
+  do ambiente; sintaxe JavaScript e `git diff --check` sem erros.
+
 ## 2026-11-27 — Identidade Paralaxe
 
 - Nome próprio, símbolo com duas perspectivas convergentes, favicon, ícones SVG,

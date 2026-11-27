@@ -213,3 +213,135 @@ class FlightPlanTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DjiKmzTests(unittest.TestCase):
+    def plan(self, reference='relative_to_takeoff', width=100):
+        return flight_plan.plan_grid(
+            flight_plan.get_camera_profile('dji-mini-4-pro-12mp'),
+            flight_plan.rectangle_polygon(-53.8, -29.7, width, 120),
+            altitude_m=60, vertical_reference=reference, overshoot_m=5)
+
+    def test_archive_actions_and_route(self):
+        import io
+        import zipfile
+        plan = self.plan()
+        ns = {'k': 'http://www.opengis.net/kml/2.2', 'w': 'http://www.uav.com/wpmz/1.0.2'}
+        with zipfile.ZipFile(io.BytesIO(flight_plan.mission_to_dji_kmz(plan))) as archive:
+            self.assertEqual(set(archive.namelist()), {'wpmz/template.kml', 'wpmz/waylines.wpml'})
+            for filename in archive.namelist():
+                root = ET.fromstring(archive.read(filename))
+                if filename.endswith('template.kml'):
+                    self.assertIsNone(root.find('.//k:Folder', ns))
+                    self.assertIsNotNone(root.find('.//w:createTime', ns))
+                    continue
+                functions = root.findall('.//w:actionActuatorFunc', ns)
+                self.assertEqual(sum(n.text == 'takePhoto' for n in functions), plan['estimated_photos'])
+                self.assertEqual(sum(n.text == 'hover' for n in functions), plan['estimated_photos'])
+                pitches = root.findall('.//w:gimbalPitchRotateAngle', ns)
+                self.assertEqual(len(pitches), plan['estimated_photos'])
+                self.assertTrue(all(n.text == '-90' for n in pitches))
+                indices = [int(n.text) for n in root.findall('.//w:index', ns)]
+                self.assertEqual(indices, list(range(len(indices))))
+                self.assertEqual(root.find('.//w:finishAction', ns).text, 'goHome')
+                coords = [tuple(map(float, n.text.split(','))) for n in root.findall('.//k:Point/k:coordinates', ns)]
+                for point in plan['waypoints']:
+                    self.assertTrue(any(abs(point[0]-c[0]) < 1e-8 and abs(point[1]-c[1]) < 1e-8 for c in coords))
+            root = ET.fromstring(archive.read('wpmz/waylines.wpml'))
+            self.assertEqual(root.find('.//w:executeHeightMode', ns).text, 'relativeToStartPoint')
+            self.assertTrue(all(float(n.text) == 60 for n in root.findall('.//w:executeHeight', ns)))
+
+    def test_rejects_other_altitude_references_and_large_mission(self):
+        for ref in ('agl', 'msl'):
+            with self.assertRaisesRegex(ValueError, 'relativa'):
+                flight_plan.mission_to_dji_kmz(self.plan(reference=ref))
+        with self.assertRaisesRegex(ValueError, '200 pontos'):
+            flight_plan.mission_to_dji_kmz(self.plan(width=2000))
+
+    def test_api_binary_transport(self):
+        import base64
+        import io
+        import zipfile
+        workspace = server.Workspace(engine='podman')
+        payload = {'camera_profile': 'dji-mini-4-pro-12mp', 'mode': 'direct', 'altitude_m': 60,
+                   'center': {'lat': -29.7, 'lon': -53.8}, 'width_m': 100, 'height_m': 120,
+                   'vertical_reference': 'relative_to_takeoff', 'format': 'kmz', 'name': 'teste'}
+        response = workspace.flight_plan_export(payload)
+        self.assertEqual(response['filename'], 'teste.kmz')
+        self.assertEqual(response['encoding'], 'base64')
+        self.assertTrue(zipfile.is_zipfile(io.BytesIO(base64.b64decode(response['content']))))
+
+
+class SavedMissionTests(unittest.TestCase):
+    def test_save_reopen_update_and_kmz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / 'campo'
+            (project / 'images').mkdir(parents=True)
+            workspace = server.Workspace(engine='podman')
+            workspace.configure(tmp)
+            payload = {'camera_profile': 'dji-mini-4-pro-12mp', 'mode': 'direct', 'altitude_m': 60,
+                       'center': {'lat': -29.7, 'lon': -53.8}, 'width_m': 100, 'height_m': 120,
+                       'front_overlap': .8, 'side_overlap': .75, 'speed_ms': 4,
+                       'vertical_reference': 'relative_to_takeoff', 'name': 'campo-01',
+                       'project': 'campo', 'save_to_project': True}
+            response = workspace.flight_plan_export(payload)
+            self.assertIsNone(response['kmz_warning'])
+            self.assertTrue((project / 'flight_plan/campo-01/mission.kmz').is_file())
+            saved = workspace.flight_plan_list({'project': 'campo'})['plans']
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]['settings']['altitude_m'], 60)
+            self.assertEqual(workspace.flight_plan_preview(saved[0]['settings'])['altitude_m'], 60)
+            payload['altitude_m'] = 70
+            workspace.flight_plan_export(payload)
+            self.assertEqual(workspace.flight_plan_list({'project': 'campo'})['plans'][0]['settings']['altitude_m'], 70)
+            payload['vertical_reference'] = 'agl'
+            self.assertTrue(workspace.flight_plan_export(payload)['kmz_warning'])
+            self.assertFalse((project / 'flight_plan/campo-01/mission.kmz').exists())
+
+    def test_reject_symlink_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / 'campo'
+            (project / 'images').mkdir(parents=True)
+            (project / 'flight_plan').symlink_to(Path(tmp), target_is_directory=True)
+            workspace = server.Workspace(engine='podman')
+            workspace.configure(tmp)
+            with self.assertRaises(ValueError):
+                workspace.flight_plan_list({'project': 'campo'})
+
+
+class Rc2StructureTests(unittest.TestCase):
+    def test_export_matches_controller_structure(self):
+        import io
+        import zipfile
+        fixture = json.loads((Path(__file__).parent / 'fixtures/dji_rc2_structure.json').read_text())
+        ns = {'k': 'http://www.opengis.net/kml/2.2', 'w': fixture['namespace']}
+        plan = DjiKmzTests().plan()
+        def tags(node, exclude=()):
+            return [c.tag.split('}')[-1] for c in node if c.tag.split('}')[-1] not in exclude]
+        with zipfile.ZipFile(io.BytesIO(flight_plan.mission_to_dji_kmz(plan))) as archive:
+            template = ET.fromstring(archive.read('wpmz/template.kml'))
+            waylines = ET.fromstring(archive.read('wpmz/waylines.wpml'))
+            self.assertEqual(tags(template.find('k:Document', ns)), fixture['template_document'])
+            self.assertEqual(tags(waylines.find('k:Document', ns)), fixture['waylines_document'])
+            for root in (template, waylines):
+                self.assertEqual(tags(root.find('.//w:missionConfig', ns)), fixture['mission_config'])
+            self.assertEqual(tags(waylines.find('.//k:Folder', ns), ('Placemark',)), fixture['folder'])
+            for pm in waylines.findall('.//k:Placemark', ns):
+                self.assertEqual(tags(pm, ('actionGroup',)), fixture['waypoint'])
+                self.assertEqual(tags(pm.find('w:waypointHeadingParam', ns)), fixture['heading'])
+                self.assertEqual(tags(pm.find('w:waypointTurnParam', ns)), fixture['turn'])
+                self.assertEqual(pm.find('w:waypointTurnParam/w:waypointTurnMode', ns).text,
+                                 'toPointAndStopWithContinuityCurvature')
+                angle = float(pm.find('w:waypointHeadingParam/w:waypointHeadingAngle', ns).text)
+                self.assertTrue(-180 <= angle <= 180)
+            params = waylines.find('.//w:action/w:actionActuatorFuncParam', ns)
+            self.assertEqual(tags(params), fixture['gimbal_rotate'])
+            groups = waylines.findall('.//w:actionGroup', ns)
+            self.assertEqual(len({g.find('w:actionGroupId', ns).text for g in groups}), len(groups))
+            count = len(waylines.findall('.//k:Placemark', ns))
+            for group in groups:
+                start = int(group.find('w:actionGroupStartIndex', ns).text)
+                end = int(group.find('w:actionGroupEndIndex', ns).text)
+                self.assertTrue(0 <= start <= end < count)
+                self.assertEqual([n.text for n in group.findall('w:action/w:actionActuatorFunc', ns)],
+                                 ['gimbalRotate', 'hover', 'takePhoto'])

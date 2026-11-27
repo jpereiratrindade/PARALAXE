@@ -29,6 +29,7 @@ async function loadPlanning(file) {
   const serial=++planningSerial;
   const identity = toolIdentity('planning', project);
   const differentProject=identity!==planningLoadedProject;
+  if (differentProject) suggestMissionLocation(false);
   if (differentProject || planningHeightMode==='relative') {
     p('altitude').value='';p('altitude-source').textContent='Informe altura acima do terreno · altitude GPS não é usada';planningHeightMode='manual';
   }
@@ -81,6 +82,7 @@ for (const id of ['sensor','focal','pixels','altitude']) p(id).addEventListener(
 });
 
 let missionPolygon = null;
+let missionControllerModel = null;
 
 function toggleMissionMode() {
   const inverse = p('mission-mode').value === 'inverse';
@@ -118,6 +120,7 @@ function buildMissionPayload() {
     payload.focal_mm = Number(p('focal').value) || 6.72;
     payload.min_interval_s = 2.0;
   }
+  if (missionControllerModel) payload.controller_model = {filename: missionControllerModel.filename, content: missionControllerModel.content, target_path: missionControllerModel.target_path, location: missionControllerModel.location};
   if (missionPolygon) {
     payload.polygon = missionPolygon;
   } else {
@@ -249,12 +252,14 @@ async function exportMission(format, saveToProject = false) {
       payload.save_to_project = true;
       payload.project = proj;
     }
-    const res = await api('flight-plan/export', payload);
+    const res = await api('flight-plan/export', saveToProject ? toolArguments('planning', payload) : payload);
     if (saveToProject) {
-      p('mission-status').textContent = `Missão salva em: ${res.saved_dir}`;
+      await refreshSavedMissions();
+      p('mission-status').textContent = `Missão salva em: ${res.saved_dir}${res.kmz_warning ? ' · KMZ não gerado: ' + res.kmz_warning : ' · KMZ incluído.'}`;
       return;
     }
-    const blob = new Blob([res.content], {type: res.mime});
+    const content = res.encoding === 'base64' ? Uint8Array.from(atob(res.content), c => c.charCodeAt(0)) : res.content;
+    const blob = new Blob([content], {type: res.mime});
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url; link.download = res.filename;
@@ -298,3 +303,88 @@ p('export-mission-geojson').addEventListener('click', () => exportMission('geojs
 p('export-mission-kml').addEventListener('click', () => exportMission('kml', false));
 p('save-mission-project').addEventListener('click', () => exportMission('json', true));
 toggleMissionMode();
+
+p('export-mission-kmz').addEventListener('click', () => exportMission('kmz', false));
+
+let savedMissions = [];
+async function refreshSavedMissions() {
+  const project = p('planning-project').value || p('project').value;
+  if (!project) throw new Error('Selecione um levantamento para consultar os planos guardados.');
+  const result = await api('flight-plan/list', toolArguments('planning', {project}));
+  savedMissions = result.plans;
+  p('mission-saved').replaceChildren(new Option(savedMissions.length ? 'Selecione um plano' : 'Nenhum plano salvo', ''));
+  savedMissions.forEach((item, index) => p('mission-saved').add(new Option(item.name, String(index))));
+}
+p('mission-list').addEventListener('click', () => refreshSavedMissions().catch(error => {p('mission-status').textContent = error.message;}));
+p('mission-open').addEventListener('click', async () => {
+  const item = p('mission-saved').value === '' ? null : savedMissions[Number(p('mission-saved').value)];
+  if (!item) {p('mission-status').textContent = 'Selecione um plano salvo.'; return;}
+  const settings = item.settings;
+  missionControllerModel = settings.controller_model || null;
+  renderControllerModel();
+  const fields = {'mission-name': 'name', 'mission-camera': 'camera_profile', 'mission-mode': 'mode',
+    'mission-altitude': 'altitude_m', 'mission-gsd-target': 'target_gsd_cm', 'mission-speed': 'speed_ms',
+    'mission-heading': 'heading_deg', 'mission-overshoot': 'overshoot_m', 'mission-vref': 'vertical_reference',
+    'mission-width': 'width_m', 'mission-height': 'height_m', 'mission-area-angle': 'area_angle_deg',
+    'pixels': 'width_px', 'sensor': 'sensor_width_mm', 'focal': 'focal_mm'};
+  for (const [id, key] of Object.entries(fields)) if (key in settings) p(id).value = settings[key] ?? '';
+  p('mission-front').value = settings.front_overlap * 100;
+  p('mission-side').value = settings.side_overlap * 100;
+  missionPolygon = settings.polygon || null;
+  if (settings.center) {p('mission-lat').value = settings.center.lat; p('mission-lon').value = settings.center.lon;}
+  p('mission-clear-polygon').hidden = !missionPolygon;
+  showMissionPolygon();
+  toggleMissionMode();
+  await generateMissionPlan();
+});
+p('planning-project').addEventListener('change', () => {
+  savedMissions = [];
+  p('mission-saved').replaceChildren(new Option('Atualize a lista deste levantamento', ''));
+});
+
+function renderControllerModel() {
+  p('mission-controller-send').disabled = !missionControllerModel?.target_path;
+  p('mission-controller-locate').disabled = !missionControllerModel?.location;
+  p('mission-controller-status').textContent = missionControllerModel
+    ? `Modelo associado: ${missionControllerModel.filename}. Destino: ${missionControllerModel.target_path || 'somente download; leia a pasta do controle para enviar'}. O download manterá esse nome. As ações de término e perda de sinal vêm do modelo.`
+    : 'Sem modelo associado. O download prepara uma cópia local; não grava no controle.';
+}
+async function loadControllerModel(payload) {
+  missionControllerModel = null;
+  renderControllerModel();
+  try {
+    const result = await api('flight-plan/controller-model', payload);
+    missionControllerModel = result;
+    renderControllerModel();
+    locateControllerReference();
+    p('mission-controller-status').textContent += ` Término: ${result.finish_action}; perda de sinal: ${result.lost_action}.`;
+  } catch (error) {p('mission-controller-status').textContent = error.message;}
+}
+p('mission-controller-read').addEventListener('click', () => loadControllerModel({path: p('mission-controller-path').value}));
+p('mission-controller-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (file.size > 2000000) {p('mission-controller-status').textContent = 'Modelo maior que 2 MB.'; return;}
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  await loadControllerModel({filename: file.name, content: btoa(binary)});
+});
+p('mission-controller-clear').addEventListener('click', () => {
+  missionControllerModel = null;
+  p('mission-controller-file').value = '';
+  renderControllerModel();
+});
+
+p('mission-controller-send').addEventListener('click', async () => {
+  const button = p('mission-controller-send');
+  button.disabled = true;
+  p('mission-controller-status').textContent = 'Preparando KMZ, fazendo backup e enviando ao RC 2…';
+  try {
+    const result = await api('flight-plan/install', buildMissionPayload());
+    p('mission-controller-status').textContent = `Plano enviado e conferido: ${result.target}. Backup local: ${result.backup}. Reabra a missão no DJI Fly e confira área, altura e ações antes de voar.`;
+  } catch (error) {p('mission-controller-status').textContent = error.message;}
+  finally {button.disabled = !missionControllerModel?.target_path;}
+});
+
+p('mission-controller-locate').addEventListener('click', locateControllerReference);

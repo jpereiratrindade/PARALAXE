@@ -88,9 +88,15 @@
         <div class="flight-scene"><svg viewBox="0 0 700 210" role="img" aria-label="Esquema de câmera nadiral: altura acima do solo e largura da área fotografada"><defs><pattern id="ground-grid" width="28" height="20" patternUnits="userSpaceOnUse"><path d="M28 0H0V20" fill="none" stroke="#91cfc0" stroke-width=".7"/></pattern></defs><path d="M60 170 240 113 640 146 440 205Z" fill="url(#ground-grid)" stroke="#8ac9b8"/><path d="m350 53-135 112 265 12Z" fill="#2ea8e812" stroke="#70b9d8" stroke-dasharray="5 5"/><path d="M350 60v110" stroke="#087f8c" stroke-dasharray="3 5"/><g fill="none" stroke="#18334b" stroke-width="3"><rect x="331" y="30" width="38" height="22" rx="7"/><path d="m331 35-21-13m59 13 21-13m-59 24-21 13m59-13 21 13M298 20h24m56 0h24M298 61h24m56 0h24"/><circle cx="350" cy="43" r="5"/></g><text x="363" y="112" fill="#087f8c" font-size="12">Altura do voo</text><text x="230" y="193" fill="#44796d" font-size="11">Área fotografada no solo</text><text x="42" y="44" fill="#577586" font-size="11">CÂMERA VOLTADA PARA O SOLO</text></svg><div><small class="eyebrow">CADA PIXEL CONTA</small><h3>Antes de voar,<br>encontre sua escala.</h3><p>Aproxime a resolução que suas fotos podem alcançar e planeje o nível de detalhe do levantamento.</p></div></div><div class="planning"><form id="gsd-form" class="form-grid"><label>Altura de voo · m<input id="altitude" type="number" value="100" min="1" max="10000" step="any" required><small id="altitude-source">Exemplo manual · altura acima do terreno</small></label><label>Largura do sensor · mm<input id="sensor" type="number" value="13.2" min="0.1" max="100" step="any" required><small id="sensor-source">Exemplo manual</small></label><label>Distância focal · mm<input id="focal" type="number" value="8.8" min="0.1" max="1000" step="any" required><small id="focal-source">Exemplo manual</small></label><label>Largura da imagem · pixels<input id="pixels" type="number" value="5472" min="1" max="100000" required><small id="pixels-source">Exemplo manual</small></label><div class="planning-calculate"><button type="submit" class="outline">Calcular GSD</button><button id="planning-use-relative" type="button" class="outline" hidden>Usar altura relativa como aproximação</button></div></form><output id="gsd-result" aria-live="polite"><small>GSD ESTIMADO</small><strong id="gsd">—</strong><span>cm/pixel</span><small id="gsd-method">Inicializando cálculo local</small></output></div>
         <div class="mission-planner" id="mission-planner">
           <div class="heading"><div><small class="eyebrow">PLANEJADOR DE MISSÃO · MARCO 001</small><h3>Grade nadiral e exportação aberta</h3></div><span class="tag">Funciona sem projeto</span></div>
+          <div class="mission-exports">
+            <label>Planos guardados no levantamento<select id="mission-saved"><option value="">Carregue a lista de planos</option></select></label>
+            <button id="mission-list" type="button" class="outline">Atualizar planos salvos</button>
+            <button id="mission-open" type="button" class="outline">Abrir plano</button>
+          </div>
           <p class="muted">Planeje faixas nadirais sobre área retangular ou polígono convexo (GeoJSON). Não exige pasta ou fotos carregadas.</p>
           <p>Delimite uma área convexa no mapa e gere as faixas e os locais de fotografia. O plano exportado precisa de um aplicativo compatível com seu drone para executar o voo.</p>
           <div class="mission-exports">
+            <button id="mission-map-project" type="button" class="outline">Sugerir localização pela pasta</button>
             <button id="mission-map-center" type="button" class="outline">Ir às coordenadas do centro</button>
             <button id="mission-map-draw" type="button" class="outline">Desenhar área</button>
             <button id="mission-map-undo" type="button" class="outline" disabled>Desfazer vértice</button>
@@ -99,6 +105,15 @@
           <p id="mission-map-status" role="status">Mapa online · arraste para navegar e use +/− para ampliar. Clique em Desenhar área para marcar os vértices em ordem.</p>
           <div id="mission-map" aria-label="Mapa da área de caracterização"></div>
           <p>Verde: área · azul: percurso · pontos: locais de fotografia. Fundo cartográfico requer internet.</p>
+          <details><summary>Usar missão criada no controle RC 2 como modelo</summary>
+            <p>Crie e salve uma missão no DJI Fly. Indique sua pasta ou seu arquivo UUID.kmz, ou selecione uma cópia local. O modelo será guardado junto com o plano salvo.</p>
+            <label>Pasta ou KMZ do controle (caminho local ou mtp://)<input id="mission-controller-path" type="text" placeholder="mtp://…/waypoint/UUID/UUID.kmz"></label>
+            <div class="mission-exports"><button id="mission-controller-read" type="button" class="outline">Ler modelo da pasta</button>
+            <label>Selecionar KMZ<input id="mission-controller-file" type="file" accept=".kmz"></label>
+            <button id="mission-controller-locate" type="button" class="outline" disabled>Localizar mapa pelo ponto do RC</button>
+            <button id="mission-controller-clear" type="button" class="outline">Remover modelo</button></div>
+            <p id="mission-controller-status" role="status">Sem modelo associado. Leia a pasta do controle para habilitar o envio com backup local.</p>
+          </details>
           <form id="mission-form" class="form-grid">
             <label>Nome da missão<input id="mission-name" type="text" value="missao-001" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}" required></label>
             <label>Câmera / Perfil<select id="mission-camera"><option value="dji-mini-4-pro-12mp">DJI Mini 4 Pro · 12 MP (2 s)</option><option value="dji-mini-4-pro-48mp">DJI Mini 4 Pro · 48 MP (5 s)</option><option value="custom">Personalizada (usar campos GSD acima)</option></select></label>
@@ -129,9 +144,12 @@
             </div>
             <canvas id="mission-canvas" width="760" height="380" aria-label="Prévia geométrica da grade de voo"></canvas>
             <ul id="mission-warnings" class="mission-warnings" hidden></ul>
+            <p>KMZ experimental no padrão do arquivo de referência RC 2 / DJI Fly: para e fotografa em cada ponto, com câmera voltada para baixo (−90°). O tempo acima não inclui as paradas e a volta à decolagem. A aceitação do arquivo e a orientação da câmera precisam ser verificadas no controle. O DJI Fly não oferece importação direta de missões externas.</p>
             <div class="mission-exports">
               <button id="export-mission-json" type="button" class="outline">Baixar mission.json</button>
               <button id="export-mission-geojson" type="button" class="outline">Baixar GeoJSON</button>
+              <button id="mission-controller-send" type="button" disabled>Enviar ao RC 2</button>
+              <button id="export-mission-kmz" type="button" class="outline">Baixar KMZ DJI · experimental</button>
               <button id="export-mission-kml" type="button" class="outline">Baixar KML</button>
               <button id="save-mission-project" type="button" class="outline">Salvar no projeto</button>
             </div>

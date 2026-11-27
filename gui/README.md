@@ -128,7 +128,7 @@ As seis seções têm telas próprias: **Meu levantamento**, **Analisar imagens*
 marque os produtos desejados e clique **Criar ortofoto e produtos**. A ortofoto e
 a nuvem de pontos estão incluídas; os demais cartões adicionam produtos. O acompanhamento
 mostra grupos de etapas identificadas na saída real do ODM, sem percentual estimado.
-O planejamento inclui um esquema do voo e os resultados são apresentados em
+O planejamento inclui mapa interativo, grade de voo e biblioteca de planos e os resultados são apresentados em
 cartões, com indicação de quais arquivos existem no projeto. As ilustrações dos
 cartões representam tipos de produto, não são prévias dos arquivos.
 
@@ -547,14 +547,134 @@ acompanhada pela sessão atual do servidor.
 
 Testes: `python3 -m unittest gui.test_assistance gui.test_server gui.test_resource_check gui.test_odm_compat`.
 
-### Delimitar a área de voo no mapa
+## Planejamento de voo no mapa
 
-Em **Planejar um voo**, informe o centro e clique em **Ir às coordenadas do centro**.
-Use **Desenhar área**, marque os vértices em ordem e clique em **Concluir área**.
-O planejador aceita polígonos convexos; áreas côncavas são rejeitadas no cálculo.
-**Desfazer vértice** corrige o desenho e **Voltar para retângulo** restaura os campos manuais.
-Após ajustar câmera, altura/GSD, sobreposição e velocidade, clique em **Gerar plano de voo**.
-O mapa mostra área, percurso, início/fim e cada ponto de fotografia, além da prévia geométrica.
-O mapa de fundo usa OpenStreetMap e exige internet; o cálculo e as exportações são locais.
-As exportações JSON, GeoJSON e KML descrevem o plano; não enviam comandos ao Mini.
-A execução depende de aplicativo e modelo de drone compatíveis.
+O planejador calcula grades nadirais sobre retângulos ou polígonos convexos,
+com altura ou GSD desejado, sobreposição frontal/lateral, velocidade e direção
+das faixas. O mapa mostra área, percurso, início/fim e pontos de fotografia.
+O cálculo usa terreno plano e projeção métrica local; GSD nominal não garante
+acurácia cartográfica. Áreas côncavas, buracos e acompanhamento de relevo ainda
+não são suportados.
+
+### Localizar o mapa e delimitar a área
+
+Há três maneiras de localizar o mapa:
+
+- **Pela pasta do levantamento:** ao selecionar o projeto, o sistema prioriza
+  `photo_positions.geojson` e `boundary.geojson`, depois outros GeoJSON/KML na
+  raiz. Sem geodados utilizáveis, consulta o GPS EXIF das primeiras oito fotos.
+  GeoJSON deve usar WGS84; outro CRS é ignorado. O botão **Sugerir localização
+  pela pasta** permite repetir o enquadramento.
+- **Pela missão do controle:** ao ler um modelo RC 2, o mapa centraliza no
+  primeiro waypoint com coordenadas válidas. **Localizar mapa pelo ponto do RC**
+  repete a centralização. Esse ponto só move a visualização: não altera os
+  campos do centro, não entra na área, no percurso nem nas fotos planejadas.
+- **Manualmente:** preencha latitude/longitude e use **Ir às coordenadas do centro**.
+
+Use **Desenhar área**, clique nos vértices em ordem e **Concluir área**.
+**Desfazer vértice** corrige o desenho e **Voltar para retângulo** restaura a
+área definida pelos campos manuais. Ajuste câmera, altura/GSD, sobreposições e
+velocidade e clique em **Gerar plano de voo**. Importar um polígono GeoJSON
+é uma alternativa ao desenho.
+
+Uma sugestão da pasta não substitui uma área desenhada ou plano já gerado.
+O fundo OpenStreetMap exige internet; os cálculos e exportações são locais.
+Sem coordenadas reconhecidas, o preenchimento manual continua disponível.
+
+### Guardar, reabrir e exportar
+
+Selecione o levantamento e use **Salvar no projeto** depois de gerar a missão.
+O plano fica em `flight_plan/<nome>/`:
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| `settings.json` | Área, parâmetros editáveis e modelo RC associado, quando houver |
+| `mission.json` | Registro do planejamento e estimativas |
+| `planned_route.geojson` | Área, percurso e waypoints em WGS84 |
+| `mission.kml` | Exportação para visualização |
+| `mission.kmz` | Missão DJI, quando o plano atende aos requisitos do exportador |
+
+**Atualizar planos salvos → Abrir plano** restaura os parâmetros e recalcula a
+prévia. Mesmo nome atualiza o plano local; outro nome guarda uma variante.
+Planos antigos sem `settings.json` continuam no disco, mas não aparecem na lista.
+A biblioteca usa projetos da pasta de levantamentos, com diretório `images/`;
+calcular e baixar uma missão não exige fotos ou projeto selecionado.
+
+Se o KMZ não puder ser gerado, os demais arquivos são salvos e a interface
+informa o motivo. Um KMZ antigo desse plano é removido para evitar uma missão
+desatualizada. **Salvar no projeto** não escreve no controle. **Baixar KMZ**
+prepara o download; **Enviar ao RC 2** é a ação que substitui a missão no dispositivo.
+
+### Criar o modelo no DJI Fly e enviar ao RC 2
+
+Equipamento deste fluxo: **DJI Mini 4 Pro + DJI RC 2 + DJI Fly**.
+
+1. Crie e salve uma nova missão de teste no DJI Fly, com um ponto na região
+   desejada. Isso fornece uma pasta registrada `waypoint/UUID/`.
+2. Conecte o RC 2 por USB e abra seu armazenamento no gerenciador de arquivos,
+   montando o dispositivo MTP no computador que executa o servidor Paralaxe.
+3. Em **Usar missão criada no controle RC 2 como modelo**, cole o caminho da
+   pasta ou do arquivo `UUID.kmz` e clique em **Ler modelo da pasta**. Aceita
+   caminho local GVFS ou endereço `mtp://` copiado do gerenciador de arquivos.
+4. A mensagem **Modelo associado** confirma a leitura e mostra o destino e as
+   ações de término/perda de sinal. O mapa centraliza no ponto da missão de teste.
+   Desenhe a área e gere o plano do Paralaxe.
+5. Revise o percurso e use **Enviar ao RC 2**. Os pontos antigos da missão de
+   teste são substituídos pelo plano, mantendo o UUID e a pasta já registrada.
+6. Reabra a missão no DJI Fly e confira rota, altura, velocidade e ações de câmera.
+
+**Selecionar KMZ / Browse** é uma alternativa para carregar uma cópia local.
+Se a pasta já foi lida, não é necessário selecionar outro arquivo. Uma cópia
+selecionada pelo navegador não define o destino no controle e não habilita envio;
+para enviar, leia a pasta montada. Se a montagem mudar após reconectar o USB,
+leia novamente a pasta para atualizar o destino.
+
+O envio exige destino existente `waypoint/UUID/UUID.kmz`. Antes da gravação,
+os KMZs são copiados para `~/.local/share/paralaxe/controller-backups/UUID/<data>/`.
+O arquivo principal e, quando já existir, `original-UUID.kmz` recebem o mesmo
+plano; os demais arquivos permanecem na pasta. A leitura após a gravação é
+conferida por SHA-256. Em erro, o sistema tenta restaurar as cópias anteriores
+e informa a localização do backup, inclusive se a restauração não puder terminar.
+
+### Formato DJI e limites
+
+**Baixar KMZ DJI · experimental** gera `wpmz/template.kml` e
+`wpmz/waylines.wpml`. A estrutura segue um KMZ real do RC 2: template com autor,
+datas e configuração; rota em `waylines.wpml`; namespace consumidor
+`http://www.uav.com/wpmz/1.0.2`; modelo 68/0 e altura relativa ao início.
+A assinatura estrutural anonimizada está em `gui/fixtures/dji_rc2_structure.json`.
+Arquivos pessoais do controle não fazem parte do repositório.
+
+O percurso mantém as extremidades das faixas e acrescenta parada, inclinação
+explícita de gimbal a −90°, espera do intervalo de câmera e disparo único em
+cada ponto de fotografia. Os waypoints do modelo não são incorporados à rota.
+Com modelo associado, o exportador mantém metadados, identificadores e ações de
+término/perda de sinal, atualiza velocidade/distância/duração e mantém o nome
+`UUID.kmz`. Sem modelo, usa o nome da missão e solicita `goHome`/`goBack`.
+
+Limites deste exportador: perfis Mini 4 Pro, altura relativa à decolagem de 5 a
+120 m, velocidade até 15 m/s e 2 a 200 pontos. Não há divisão automática de
+missões acima desse limite. Esses limites não constituem autorização de voo.
+Os tempos/baterias da prévia não incluem paradas, acelerações, decolagem ou
+retorno. O campo de duração do KMZ acrescenta as esperas de câmera ao tempo de
+percurso, mas também não inclui todas as manobras.
+
+O usuário confirmou o funcionamento do fluxo de interface em 27/11/2026.
+Os testes automatizados cobrem formato, índices, pontos de referência, persistência,
+backup, conferência de bytes e restauração simulada. Não há registro nesta validação
+de voo executado, disparos reais ou qualidade de reconstrução. A aceitação no Fly,
+a inspeção detalhada no controle e os resultados de campo têm evidências próprias
+na [especificação](PARALAXE-ESP-FLIGHT-001-v0.1.0.md#4-níveis-de-validação-dji-v0v6).
+
+O download sozinho não registra uma nova missão no DJI Fly. O fluxo implementado
+substitui os arquivos de uma missão previamente criada no aplicativo.
+Referências de formato: [WPML DJI](https://developer.dji.com/doc/cloud-api-tutorial/en/api-reference/dji-wpml/overview.html)
+e [discussão técnica do Mini 4 Pro](https://github.com/dji-sdk/Mobile-SDK-Android-V5/issues/791).
+
+### Verificações do planejador
+
+```sh
+python3 -m unittest gui.test_flight_plan gui.test_controller_mission gui.test_planning_location gui.test_server
+node --check gui/web/planning.js
+node --check gui/web/planning-map.js
+```
