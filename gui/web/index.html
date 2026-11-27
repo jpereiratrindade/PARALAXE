@@ -5,7 +5,7 @@
   <title>Paralaxe · Imagens e fotogrametria</title>
   <meta name="application-name" content="Paralaxe"><meta name="theme-color" content="#0a263d"><meta name="description" content="Paralaxe: preparação de imagens, análise de perspectivas e fotogrametria com o motor OpenDroneMap.">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="/assets/icon-192.png" type="image/png" sizes="192x192"><link rel="apple-touch-icon" href="/assets/icon-192.png"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/style.css"><script src="/cleanup.js" defer></script><script src="/planning.js" defer></script><script src="/media.js" defer></script><script src="/viewer.js" defer></script><script src="/vendor/fflate.js" defer></script><script src="/local-browser.js" defer></script><script src="/sources.js" defer></script><script src="/app.js" defer></script><script src="/dji-extraction.js" defer></script>
+  <link rel="stylesheet" href="/vendor/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/vendor/leaflet.js" defer></script><script src="/cleanup.js" defer></script><script src="/planning.js" defer></script><script src="/planning-map.js" defer></script><script src="/media.js" defer></script><script src="/viewer.js" defer></script><script src="/vendor/fflate.js" defer></script><script src="/local-browser.js" defer></script><script src="/sources.js" defer></script><script src="/app.js" defer></script><script src="/dji-extraction.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Ir para conteúdo</a>
@@ -89,6 +89,16 @@
         <div class="mission-planner" id="mission-planner">
           <div class="heading"><div><small class="eyebrow">PLANEJADOR DE MISSÃO · MARCO 001</small><h3>Grade nadiral e exportação aberta</h3></div><span class="tag">Funciona sem projeto</span></div>
           <p class="muted">Planeje faixas nadirais sobre área retangular ou polígono convexo (GeoJSON). Não exige pasta ou fotos carregadas.</p>
+          <p>Delimite uma área convexa no mapa e gere as faixas e os locais de fotografia. O plano exportado precisa de um aplicativo compatível com seu drone para executar o voo.</p>
+          <div class="mission-exports">
+            <button id="mission-map-center" type="button" class="outline">Ir às coordenadas do centro</button>
+            <button id="mission-map-draw" type="button" class="outline">Desenhar área</button>
+            <button id="mission-map-undo" type="button" class="outline" disabled>Desfazer vértice</button>
+            <button id="mission-map-finish" type="button" disabled>Concluir área</button>
+          </div>
+          <p id="mission-map-status" role="status">Mapa online · arraste para navegar e use +/− para ampliar. Clique em Desenhar área para marcar os vértices em ordem.</p>
+          <div id="mission-map" aria-label="Mapa da área de caracterização"></div>
+          <p>Verde: área · azul: percurso · pontos: locais de fotografia. Fundo cartográfico requer internet.</p>
           <form id="mission-form" class="form-grid">
             <label>Nome da missão<input id="mission-name" type="text" value="missao-001" pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}" required></label>
             <label>Câmera / Perfil<select id="mission-camera"><option value="dji-mini-4-pro-12mp">DJI Mini 4 Pro · 12 MP (2 s)</option><option value="dji-mini-4-pro-48mp">DJI Mini 4 Pro · 48 MP (5 s)</option><option value="custom">Personalizada (usar campos GSD acima)</option></select></label>

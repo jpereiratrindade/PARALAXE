@@ -91,6 +91,7 @@ function toggleMissionMode() {
 }
 
 function buildMissionPayload() {
+  if (missionMapDrawing) throw new Error('Conclua a área desenhada antes de gerar o plano.');
   const mode = p('mission-mode').value;
   const cameraProfile = p('mission-camera').value;
   const headingRaw = p('mission-heading').value.trim();
@@ -224,6 +225,7 @@ function renderMissionPlan(plan) {
     warnList.hidden = true;
   }
   drawMissionCanvas(plan);
+  renderMissionMap(plan);
 }
 
 async function generateMissionPlan() {
@@ -276,6 +278,7 @@ p('mission-geojson-file').addEventListener('change', async event => {
       throw new Error('GeoJSON deve conter uma geometria Polygon.');
     }
     missionPolygon = geom.coordinates[0].map(c => [c[0], c[1]]);
+    showMissionPolygon();
     p('mission-clear-polygon').hidden = false;
     p('mission-status').textContent = `Polígono carregado de ${file.name} (${missionPolygon.length} vértices).`;
   } catch (error) {
@@ -285,6 +288,7 @@ p('mission-geojson-file').addEventListener('change', async event => {
 });
 p('mission-clear-polygon').addEventListener('click', () => {
   missionPolygon = null;
+  resetMissionMap();
   p('mission-geojson-file').value = '';
   p('mission-clear-polygon').hidden = true;
   p('mission-status').textContent = 'Área redefinida para retângulo pelos campos manuais.';

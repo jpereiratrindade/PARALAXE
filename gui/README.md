@@ -546,3 +546,15 @@ persistem no disco; a indicação de conferência na tela corresponde à execuç
 acompanhada pela sessão atual do servidor.
 
 Testes: `python3 -m unittest gui.test_assistance gui.test_server gui.test_resource_check gui.test_odm_compat`.
+
+### Delimitar a área de voo no mapa
+
+Em **Planejar um voo**, informe o centro e clique em **Ir às coordenadas do centro**.
+Use **Desenhar área**, marque os vértices em ordem e clique em **Concluir área**.
+O planejador aceita polígonos convexos; áreas côncavas são rejeitadas no cálculo.
+**Desfazer vértice** corrige o desenho e **Voltar para retângulo** restaura os campos manuais.
+Após ajustar câmera, altura/GSD, sobreposição e velocidade, clique em **Gerar plano de voo**.
+O mapa mostra área, percurso, início/fim e cada ponto de fotografia, além da prévia geométrica.
+O mapa de fundo usa OpenStreetMap e exige internet; o cálculo e as exportações são locais.
+As exportações JSON, GeoJSON e KML descrevem o plano; não enviam comandos ao Mini.
+A execução depende de aplicativo e modelo de drone compatíveis.

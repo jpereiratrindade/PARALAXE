@@ -1166,7 +1166,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'"
+        policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'"
         if self.path == '/local-worker.js':
             policy = "default-src 'self'; script-src 'self' 'unsafe-eval'; object-src 'none'"
         self.send_header('Content-Security-Policy', policy)
@@ -1240,6 +1240,9 @@ class Handler(BaseHTTPRequestHandler):
                      '/viewer.js': ('viewer.js', 'text/javascript'),
                      '/media.js': ('media.js', 'text/javascript'),
                      '/planning.js': ('planning.js', 'text/javascript'),
+                     '/planning-map.js': ('planning-map.js', 'text/javascript'),
+                     '/vendor/leaflet.js': ('vendor/leaflet.js', 'text/javascript'),
+                     '/vendor/leaflet.css': ('vendor/leaflet.css', 'text/css'),
                      '/sources.js': ('sources.js', 'text/javascript'),
                      '/local-browser.js': ('local-browser.js', 'text/javascript'),
                      '/local-worker.js': ('local-worker.js', 'text/javascript'),

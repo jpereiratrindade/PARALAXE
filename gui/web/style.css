@@ -147,3 +147,5 @@ nav { gap:6px; }
 @media(max-width:420px) { .hero .parallax-illustration { display:none; } }
 
 .dji-extraction{margin:24px 0}.dji-extraction .form-grid{margin:20px 0}.dji-extraction input[type=text]{width:100%;min-width:0}.dji-extraction #dji-review{margin-top:16px}.dji-extraction #dji-start{display:block;margin-top:16px}
+
+#mission-map{height:460px;isolation:isolate;border:1px solid var(--line);border-radius:12px;background:#e7eff2;margin:12px 0}#mission-map .leaflet-control a{color:#18334b}#mission-map .leaflet-container{font:inherit}
