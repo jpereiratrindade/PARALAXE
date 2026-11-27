@@ -1,0 +1,5 @@
+"""Start the independent Paralaxe application."""
+from gui.server import main
+
+if __name__ == "__main__":
+    main()
