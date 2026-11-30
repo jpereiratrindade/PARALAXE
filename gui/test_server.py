@@ -447,6 +447,11 @@ class WorkspaceTests(unittest.TestCase):
             connection.close(); return status, body
         for path in ['/', '/api/projects', '/api/status?since=0', '/sources.js']:
             self.assertEqual(request('GET', path)[0], 401)
+        status, body = request('GET', '/api/health')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'service': 'paralaxe', 'status': 'ok'})
+        self.assertEqual(request('GET', '/api/health', {'Host': 'evil.example'})[0], 403)
+        self.assertEqual(request('GET', '/api/health?extra=1')[0], 401)
         self.assertEqual(request('GET', '/', {'Authorization': 'Basic invalid'})[0], 401)
         auth = {'Authorization': 'Basic ' + base64.b64encode(b'paralaxe:a-long-test-password').decode()}
         self.assertEqual(request('GET', '/', auth)[0], 200)

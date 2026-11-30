@@ -1,0 +1,9 @@
+{
+  "paralaxe": {
+    "version": "0.1.0",
+    "endpoint": "http://10.163.80.176:8097/",
+    "health_path": "/api/health",
+    "expected_marker": "\"service\": \"paralaxe\"",
+    "description": "Paralaxe — imagens, planejamento de voo e fotogrametria com OpenDroneMap"
+  }
+}

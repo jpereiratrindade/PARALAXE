@@ -1286,6 +1286,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid_host():
             return self.send(403, {'error': 'Host inválido.'})
+        # Public liveness only; project data and application routes require LAN auth.
+        if self.path == '/api/health':
+            return self.send(200, {'service': 'paralaxe', 'status': 'ok'})
         if not self.network_access():
             return
         try:
