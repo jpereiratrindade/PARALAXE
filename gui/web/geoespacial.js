@@ -6,6 +6,7 @@
   let lastOrthoPath = null;
   let lastMaskPath = null;
   let lastGpkgPath = null;
+  let lastChmPath = null;
   let lastGeoJsonData = null;
   let orthoPreview = null;
   let maskPreview = null;
@@ -529,7 +530,8 @@
       if (!project || !lastMaskPath) return setStatus('Execute a classificação primeiro.', true);
       try {
         setStatus('Enviando polygonização assíncrona ao GIS-K...');
-        const raw = { project, mask_path: lastMaskPath };
+        const minArea = parseFloat(el('gisk-min-area')?.value || '0') || 0;
+        const raw = { project, mask_path: lastMaskPath, min_area_m2: minArea };
         const payload = typeof toolArguments === 'function' ? toolArguments('geospatial', raw) : raw;
         const submitted = await giskFetch('/api/gisk/polygonize', {
           method: 'POST',
@@ -569,7 +571,59 @@
             } catch (_) {}
           }
 
+          if (lastChmPath) el('gisk-zonal').disabled = false;
           setStatus(`Polygonização concluída (${polyRes.polygon_count} polígonos). GeoPackage pronto para download.`);
+        });
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    });
+
+    el('gisk-chm')?.addEventListener('click', async () => {
+      const project = el('gisk-project')?.value;
+      if (!project) return setStatus('Selecione um levantamento.', true);
+      try {
+        setStatus('Calculando CHM (DSM − DTM) via gisk.raster_diff...');
+        const raw = { project };
+        const payload = typeof toolArguments === 'function' ? toolArguments('geospatial', raw) : raw;
+        const submitted = await giskFetch('/api/gisk/chm', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await pollJob(submitted.job_id, async (res) => {
+          lastChmPath = res.output_path;
+          el('gisk-manifest').textContent = JSON.stringify(res.manifest, null, 2);
+          if (lastGpkgPath) el('gisk-zonal').disabled = false;
+          setStatus(`CHM calculado: altura mín ${res.min_value.toFixed(2)} m, máx ${res.max_value.toFixed(2)} m, média ${res.mean_value.toFixed(2)} m.`);
+        });
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    });
+
+    el('gisk-zonal')?.addEventListener('click', async () => {
+      const project = el('gisk-project')?.value;
+      if (!project || !lastGpkgPath || !lastChmPath) {
+        return setStatus('Execute a polygonização e o CHM (DSM − DTM) primeiro.', true);
+      }
+      try {
+        setStatus('Enriquecendo polígonos com altura CHM e índice de forma (gisk.zonal_stats)...');
+        const raw = { project, vector_path: lastGpkgPath, chm_path: lastChmPath };
+        const payload = typeof toolArguments === 'function' ? toolArguments('geospatial', raw) : raw;
+        const submitted = await giskFetch('/api/gisk/zonal-stats', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        await pollJob(submitted.job_id, async (res) => {
+          el('gisk-manifest').textContent = JSON.stringify(res.manifest, null, 2);
+          const outId = res.output_artifact?.id;
+          const dlGpkg = el('gisk-dl-gpkg');
+          if (outId && dlGpkg) {
+            dlGpkg.href = '/api/gisk/download?id=' + encodeURIComponent(outId);
+            dlGpkg.textContent = 'Baixar GeoPackage com CHM (.gpkg) ↓';
+            dlGpkg.hidden = false;
+          }
+          setStatus(`Enriquecimento concluído: ${res.enriched_count}/${res.feature_count} manchas com chm_mean, chm_stddev e shape_index.`);
         });
       } catch (err) {
         setStatus(err.message, true);

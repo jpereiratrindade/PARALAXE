@@ -1531,6 +1531,50 @@ class Handler(BaseHTTPRequestHandler):
                         'reference_orthophoto': str(ortho_path),
                         'exclude_zero': True,
                         'output_driver': 'GPKG',
+                        'min_area_m2': float(data.get('min_area_m2', 0.0)),
+                    },
+                })
+                if code in (200, 202):
+                    payload['job_id'] = payload.get('id')
+                return self.send(code, payload)
+            if self.path == '/api/gisk/chm':
+                project = data.get('project')
+                ctx = workspace.tool_context(data)
+                dsm_path = ctx.output_path(project, 'dsm')
+                dtm_path = ctx.output_path(project, 'dtm')
+                out_dir = ctx.project_path(project) / 'gisk_outputs'
+                out_dir.mkdir(exist_ok=True)
+                chm_path = out_dir / 'chm.tif'
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.raster_diff',
+                    'async': True,
+                    'input': {
+                        'raster_a': str(dsm_path),
+                        'raster_b': str(dtm_path),
+                        'output_raster': str(chm_path),
+                        'clamp_min': 0.0,
+                    },
+                })
+                if code in (200, 202):
+                    payload['job_id'] = payload.get('id')
+                return self.send(code, payload)
+            if self.path == '/api/gisk/zonal-stats':
+                project = data.get('project')
+                ctx = workspace.tool_context(data)
+                out_dir = ctx.project_path(project) / 'gisk_outputs'
+                out_dir.mkdir(exist_ok=True)
+                gpkg_path = Path(data.get('vector_path') or (out_dir / 'arboreal_candidates.gpkg'))
+                chm_path = Path(data.get('chm_path') or (out_dir / 'chm.tif'))
+                out_gpkg = out_dir / 'arboreal_candidates_chm.gpkg'
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.zonal_stats',
+                    'async': True,
+                    'input': {
+                        'input_vector': str(gpkg_path),
+                        'value_raster': str(chm_path),
+                        'output_vector': str(out_gpkg),
+                        'field_prefix': 'chm',
+                        'compute_shape_index': True,
                     },
                 })
                 if code in (200, 202):

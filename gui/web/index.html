@@ -199,7 +199,10 @@
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
             <button id="gisk-inspect" type="button" class="outline">1. Inspecionar ortofoto</button>
             <button id="gisk-classify" type="button">2. Classificar (assíncrono)</button>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">Área mín. (m²)<input id="gisk-min-area" type="number" step="1" min="0" value="25" style="width:76px;"></label>
             <button id="gisk-polygonize" type="button" disabled>3. Polygonizar e medir</button>
+            <button id="gisk-chm" type="button" class="outline" title="Calcula altura de dossel (DSM - DTM) usando gisk.raster_diff">CHM (DSM − DTM)</button>
+            <button id="gisk-zonal" type="button" class="outline" disabled title="Enriquece polígonos com chm_mean, chm_stddev e shape_index">4. Enriquecer com CHM</button>
             <button id="gisk-cancel" type="button" class="outline" disabled>Cancelar job</button>
             <label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 0 8px;"><input id="gisk-show-mask" type="checkbox" checked> Mostrar máscara</label>
           </div>
