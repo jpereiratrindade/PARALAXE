@@ -23,10 +23,12 @@ from urllib.parse import urlsplit, parse_qs
 if __package__:
     from .cleanup import CleanupManager
     from . import flight_plan, controller_mission
+    from .gisk_client import GiskClient
 else:
     from cleanup import CleanupManager
     import flight_plan
     import controller_mission
+    from gisk_client import GiskClient
 
 ROOT = Path(__file__).resolve().parents[1]
 # Optional external native installation; container mode needs no ODM checkout.
@@ -1292,6 +1294,44 @@ class Handler(BaseHTTPRequestHandler):
         if not self.network_access():
             return
         try:
+            parsed_get = urlsplit(self.path)
+            if parsed_get.path == '/api/gisk/health':
+                code, payload = self.server.gisk.request_json('GET', '/v1/info')
+                return self.send(code, payload)
+            if parsed_get.path == '/api/gisk/catalog':
+                code, payload = self.server.gisk.request_json('GET', '/v1/capabilities')
+                return self.send(code, payload)
+            if parsed_get.path.startswith('/api/gisk/jobs/'):
+                jid = parsed_get.path.split('/')[-1]
+                code, payload = self.server.gisk.request_json('GET', f'/v1/jobs/{jid}')
+                return self.send(code, payload)
+            if parsed_get.path == '/api/gisk/preview':
+                query = parse_qs(parsed_get.query)
+                p = query.get('path', [''])[0]
+                from urllib.parse import urlencode
+                code, payload = self.server.gisk.request_json('GET', '/v1/preview/raster?' + urlencode({'path': p, 'max_dim': '1200'}))
+                return self.send(code, payload)
+            if parsed_get.path == '/api/gisk/geojson':
+                query = parse_qs(parsed_get.query)
+                aid = query.get('id', [''])[0]
+                code, raw, _ = self.server.gisk.download_bytes(aid)
+                if code != 200:
+                    return self.send(code, {'error': 'Falha ao carregar GeoJSON'})
+                return self.send(200, json.loads(raw.decode('utf-8')))
+            if parsed_get.path == '/api/gisk/download':
+                query = parse_qs(parsed_get.query)
+                aid = query.get('id', [''])[0]
+                code, raw, disp = self.server.gisk.download_bytes(aid)
+                if code != 200:
+                    return self.send(code, {'error': 'Falha ao baixar artefato GIS-K'})
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(raw)))
+                if disp:
+                    self.send_header('Content-Disposition', disp)
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             if urlsplit(self.path).path == '/api/media':
                 if not self.authenticated():
                     return self.send(403, {'error': 'Sessão inválida.'})
@@ -1362,6 +1402,7 @@ class Handler(BaseHTTPRequestHandler):
                      '/vendor/opencv.js': ('vendor/opencv.js', 'text/javascript'),
                      '/vendor/fflate.js': ('vendor/fflate.js', 'text/javascript'),
                      '/cleanup.js': ('cleanup.js', 'text/javascript'),
+                     '/geoespacial.js': ('geoespacial.js', 'text/javascript'),
                      '/worker.js': ('worker.js', 'text/javascript'),
                      '/wasm/gsd.wasm': ('wasm/gsd.wasm', 'application/wasm')}
             if self.path not in files:
@@ -1440,6 +1481,88 @@ class Handler(BaseHTTPRequestHandler):
                     path = workspace.project_path(data.get('project'))
                     workspace.selected_project = path.name
                     return self.send(200, workspace.snapshot())
+            if self.path == '/api/gisk/inspect':
+                ortho_path = workspace.tool_context(data).output_path(data.get('project'), 'ortho')
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.inspect_raster',
+                    'async': False,
+                    'input': {'path': str(ortho_path)},
+                })
+                if code == 200 and payload.get('state') == 'SUCCEEDED':
+                    return self.send(200, {'metadata': payload['result']})
+                return self.send(code, payload)
+            if self.path == '/api/gisk/classify':
+                project = data.get('project')
+                ctx = workspace.tool_context(data)
+                ortho_path = ctx.output_path(project, 'ortho')
+                out_dir = ctx.project_path(project) / 'gisk_outputs'
+                out_dir.mkdir(exist_ok=True)
+                mask_path = out_dir / 'thematic_mask.tif'
+                gisk_input = dict(data.get('params') or {})
+                gisk_input['input_raster'] = str(ortho_path)
+                gisk_input['output_mask'] = str(mask_path)
+                if 'method' in data and 'method' not in gisk_input:
+                    gisk_input['method'] = data['method']
+                if 'exg_threshold' in data and 'exg_threshold' not in gisk_input:
+                    gisk_input['exg_threshold'] = float(data['exg_threshold'])
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.classify_raster',
+                    'async': bool(data.get('async', True)),
+                    'input': gisk_input,
+                })
+                if code in (200, 202):
+                    payload['job_id'] = payload.get('id')
+                    payload['input_raster'] = str(ortho_path)
+                return self.send(code, payload)
+            if self.path == '/api/gisk/polygonize':
+                project = data.get('project')
+                ctx = workspace.tool_context(data)
+                ortho_path = ctx.output_path(project, 'ortho')
+                out_dir = ctx.project_path(project) / 'gisk_outputs'
+                out_dir.mkdir(exist_ok=True)
+                mask_path = Path(data.get('mask_path') or (out_dir / 'thematic_mask.tif'))
+                gpkg_path = out_dir / 'arboreal_candidates.gpkg'
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.polygonize',
+                    'async': True,
+                    'input': {
+                        'input_raster': str(mask_path),
+                        'output_vector': str(gpkg_path),
+                        'reference_orthophoto': str(ortho_path),
+                        'exclude_zero': True,
+                        'output_driver': 'GPKG',
+                    },
+                })
+                if code in (200, 202):
+                    payload['job_id'] = payload.get('id')
+                return self.send(code, payload)
+            if self.path == '/api/gisk/export':
+                project = data.get('project')
+                ctx = workspace.tool_context(data)
+                out_dir = ctx.project_path(project) / 'gisk_outputs'
+                out_dir.mkdir(exist_ok=True)
+                gpkg_path = out_dir / 'arboreal_candidates.gpkg'
+                driver = data.get('output_driver', 'ESRI Shapefile')
+                ext = '.geojson' if driver == 'GeoJSON' else '.shp'
+                out_path = out_dir / f'arboreal_candidates{ext}'
+                code, payload = self.server.gisk.request_json('POST', '/v1/jobs', {
+                    'capability': 'gisk.export_vector',
+                    'async': False,
+                    'input': {
+                        'input_vector': str(gpkg_path),
+                        'output_vector': str(out_path),
+                        'output_driver': driver,
+                    },
+                }, timeout=120.0)
+                if code == 200 and payload.get('state') == 'SUCCEEDED':
+                    return self.send(200, {
+                        'artifact_id': payload.get('result', {}).get('output_artifact', {}).get('id'),
+                    })
+                return self.send(code, payload)
+            if self.path.startswith('/api/gisk/jobs/') and self.path.endswith('/cancel'):
+                jid = self.path.split('/')[-2]
+                code, payload = self.server.gisk.request_json('POST', f'/v1/jobs/{jid}/cancel', {})
+                return self.send(code, payload)
             if self.path == '/api/view':
                 return self.send(200, workspace.tool_context(data).view(data.get('project'), data.get('product')))
             if self.path == '/api/results':
@@ -1484,6 +1607,8 @@ def main():
                         help='Motor de processamento. Auto prefere imagem Podman já instalada; motor nativo exige caminho externo.')
     parser.add_argument('--image', default=ODM_IMAGE, help='Imagem ODM local para o motor Podman (sem download automático).')
     parser.add_argument('--odm-root', type=Path, help='Instalação nativa externa opcional; dispensável com Podman.')
+    parser.add_argument('--gisk-url', default=None, help='URL do serviço REST GIS-K (padrão: http://127.0.0.1:8098).')
+    parser.add_argument('--gisk-token-file', type=Path, default=None, help='Arquivo com o Bearer token do GIS-K.')
     args = parser.parse_args()
     if args.odm_root is not None:
         ODM_ROOT = args.odm_root.expanduser().resolve()
@@ -1506,6 +1631,7 @@ def main():
     if any(not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?', host) for host in args.allowed_host):
         parser.error('Host permitido inválido; informe somente IP ou nome, sem protocolo e porta.')
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        server.gisk = GiskClient(base_url=args.gisk_url, token_file=args.gisk_token_file)
         server.workspace = Workspace(engine=engine, image=args.image)
         if args.datasets is not None:
             server.workspace.configure(str(args.datasets.resolve()))

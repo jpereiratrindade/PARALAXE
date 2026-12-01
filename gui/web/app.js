@@ -439,14 +439,16 @@ $('folder-use').addEventListener('click', async () => {
   finally { $('folder-use').disabled = false; }
 });
 function navigate() {
-  const view = ['projeto','analise','planejamento','resultados','visualizar','midias'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'projeto';
-  for (const id of ['projeto','analise','planejamento','resultados','visualizar','midias']) $(id).hidden = id !== view;
+  const sections = ['projeto','analise','planejamento','resultados','visualizar','midias','geoespacial'];
+  const view = sections.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'projeto';
+  for (const id of sections) $(id).hidden = id !== view;
   document.querySelector('.hero').hidden = view !== 'projeto';
-  document.querySelector('.stats').hidden = ['visualizar','midias'].includes(view);
+  document.querySelector('.stats').hidden = ['visualizar','midias','geoespacial'].includes(view);
   document.querySelectorAll('nav a').forEach(link => {
     if (link.hash === '#' + view) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   });
-  $('view-title').textContent = {projeto:'Meu levantamento',analise:'Analisar imagens',planejamento:'Planejar um voo',resultados:'Meus produtos',visualizar:'Visualizar resultados',midias:'Fotos e vídeos'}[view];
+  $('view-title').textContent = {projeto:'Meu levantamento',analise:'Analisar imagens',planejamento:'Planejar um voo',resultados:'Meus produtos',visualizar:'Visualizar resultados',midias:'Fotos e vídeos',geoespacial:'Análise geoespacial'}[view];
+  if (view === 'geoespacial' && typeof window.initGiskSection === 'function') window.initGiskSection();
   window.scrollTo(0,0);
 }
 window.addEventListener('hashchange', navigate);
@@ -465,7 +467,8 @@ initializeToolSources();
 (async () => {
   try {
     await loadProjects();
-    if (location.hash === '#analise') navigate();
+    if (location.hash === '#analise' || location.hash === '#geoespacial') navigate();
+    if (typeof window.syncGiskProjects === 'function') window.syncGiskProjects();
     if (projects.length) notice('Projeto pronto. Revise parâmetros antes de iniciar.');
   } catch (error) { notice(error.message, true); }
   poll();

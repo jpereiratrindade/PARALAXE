@@ -1,6 +1,6 @@
 'use strict';
 const toolSources = {};
-const toolSections = {analysis:'analise', planning:'planejamento', media:'midias', viewer:'visualizar', results:'resultados'};
+const toolSections = {analysis:'analise', planning:'planejamento', media:'midias', viewer:'visualizar', results:'resultados', geospatial:'geoespacial'};
 function toolArguments(tool, data = {}) {
   return {...data, ...(toolSources[tool] ? {source:toolSources[tool].source} : {})};
 }
@@ -18,6 +18,7 @@ function refreshTool(tool) {
   if (tool === 'media') { clearMediaInspection(); if ($('media-dialog').open) $('media-dialog').close(); updateMediaProjects(); loadMedia(); }
   if (tool === 'results') updateResultProjects();
   if (tool === 'viewer') { updateViewerProjects(); updateViewerProducts(); }
+  if (tool === 'geospatial' && typeof window.syncGiskProjects === 'function') window.syncGiskProjects();
 }
 function updateToolSourceLabel(tool) {
   $(tool + '-source-path').textContent = toolSources[tool]?.path || 'Usando a pasta de projetos do processamento.';

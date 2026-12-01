@@ -5,7 +5,7 @@
   <title>Paralaxe · Imagens e fotogrametria</title>
   <meta name="application-name" content="Paralaxe"><meta name="theme-color" content="#0a263d"><meta name="description" content="Paralaxe: preparação de imagens, análise de perspectivas e fotogrametria com o motor OpenDroneMap.">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="/assets/icon-192.png" type="image/png" sizes="192x192"><link rel="apple-touch-icon" href="/assets/icon-192.png"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/vendor/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/vendor/leaflet.js" defer></script><script src="/cleanup.js" defer></script><script src="/planning.js" defer></script><script src="/planning-map.js" defer></script><script src="/media.js" defer></script><script src="/viewer.js" defer></script><script src="/vendor/fflate.js" defer></script><script src="/local-browser.js" defer></script><script src="/sources.js" defer></script><script src="/app.js" defer></script><script src="/dji-extraction.js" defer></script>
+  <link rel="stylesheet" href="/vendor/leaflet.css"><link rel="stylesheet" href="/style.css"><script src="/vendor/leaflet.js" defer></script><script src="/cleanup.js" defer></script><script src="/geoespacial.js" defer></script><script src="/planning.js" defer></script><script src="/planning-map.js" defer></script><script src="/media.js" defer></script><script src="/viewer.js" defer></script><script src="/vendor/fflate.js" defer></script><script src="/local-browser.js" defer></script><script src="/sources.js" defer></script><script src="/app.js" defer></script><script src="/dji-extraction.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Ir para conteúdo</a>
@@ -21,6 +21,7 @@
       <a href="#resultados"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#products"/></svg><span>Meus produtos</span></a>
       <a href="#visualizar"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#view"/></svg><span>Visualizar resultados</span></a>
       <a href="#midias"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#photo"/></svg><span>Fotos e vídeos</span></a>
+      <a href="#geoespacial"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#view"/></svg><span>Análise geoespacial</span></a>
     </nav>
     <div class="side-bottom"><small>DA IMAGEM AO TERRITÓRIO</small><p>Prepare. Analise.<br>Reconstrua.</p><span>Imagens no navegador ou servidor.<br>Reconstrução com OpenDroneMap.</span></div>
     <p class="local">● &nbsp; Paralaxe <span>Experimental</span></p>
@@ -173,6 +174,52 @@
         <div class="media-filters"><label>Levantamento<select id="media-project"></select></label><label>Buscar arquivo<input id="media-search" type="search" placeholder="Nome da foto ou vídeo…"></label><label>Mostrar<select id="media-kind"><option value="all">Fotos e vídeos</option><option value="photo">Somente fotos</option><option value="video">Somente vídeos</option></select></label><button id="media-refresh" type="button" class="outline">Atualizar</button></div>
         <p id="media-status" role="status" aria-live="polite">Escolha um levantamento.</p>
         <div id="media-grid" class="media-grid"></div><div class="media-pagination"><button id="media-previous-page" type="button" class="outline">← Anterior</button><span id="media-page"></span><button id="media-next-page" type="button" class="outline">Próxima →</button></div>
+      </section>
+      <section class="panel" id="geoespacial" hidden>
+        <div class="heading"><div><small class="eyebrow">NÚCLEO COMPARTILHADO · GIS-K</small><h2>Análise geoespacial e vetorização</h2></div><span id="gisk-health-badge" class="tag">○ Verificando GIS-K…</span></div>
+        <p class="muted">Operações geoespaciais executadas exclusivamente pelo núcleo GIS-K via API REST (sem duplicação no Paralaxe). Classificações produzem classes temáticas candidatas.</p>
+        <div class="viewer-selectors">
+          <label>Levantamento (ortofoto)<select id="gisk-project"></select></label>
+          <label>Método (do catálogo GIS-K)<select id="gisk-method"></select></label>
+          <button id="gisk-refresh" type="button" class="outline" style="align-self:end;">Atualizar GIS-K</button>
+        </div>
+        <div id="gisk-dynamic-params" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:12px 0;align-items:end;"></div>
+        <div id="gisk-sample-bar" hidden style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 12px;margin:10px 0;border:1px solid rgba(15,23,42,.12);border-radius:8px;background:rgba(15,23,42,.03);">
+          <strong>Amostras no mapa:</strong>
+          <label style="display:inline-flex;align-items:center;gap:6px;margin:0;"><input id="gisk-pick-mode" type="checkbox" checked> Clicar na ortofoto para coletar</label>
+          <select id="gisk-sample-class" style="width:auto;">
+            <option value="1">Classe 1 (Alvo · verde)</option>
+            <option value="0">Classe 0 (Fundo · vermelho)</option>
+          </select>
+          <span id="gisk-sample-count" class="muted">0 amostras</span>
+          <button id="gisk-clear-samples" type="button" class="outline">Limpar amostras</button>
+        </div>
+        <div class="viewer-toolbar" style="margin:12px 0;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <button id="gisk-inspect" type="button" class="outline">1. Inspecionar ortofoto</button>
+            <button id="gisk-classify" type="button">2. Classificar (assíncrono)</button>
+            <button id="gisk-polygonize" type="button" disabled>3. Polygonizar e medir</button>
+            <button id="gisk-cancel" type="button" class="outline" disabled>Cancelar job</button>
+            <label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 0 8px;"><input id="gisk-show-mask" type="checkbox" checked> Mostrar máscara</label>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <a id="gisk-dl-gpkg" class="download-link" hidden>Baixar GeoPackage (.gpkg) ↓</a>
+            <a id="gisk-dl-shp" class="download-link" hidden>Baixar Shapefile (.shp) ↓</a>
+          </div>
+        </div>
+        <p id="gisk-status" role="status" aria-live="polite" style="margin:8px 0;">Aguardando seleção de levantamento.</p>
+        <div id="gisk-metrics" class="stats" hidden style="margin:10px 0;"></div>
+        <div class="viewer-toolbar" style="margin-bottom:8px;">
+          <div>
+            <button id="gisk-zoom-in" class="outline" type="button" aria-label="Ampliar visualização">+</button>
+            <button id="gisk-zoom-out" class="outline" type="button" aria-label="Reduzir visualização">−</button>
+            <button id="gisk-zoom-fit" class="outline" type="button">Ajustar à tela</button>
+          </div>
+          <span class="muted">Arraste para mover · Roda do mouse para ampliar</span>
+        </div>
+        <div id="gisk-stage" class="viewer-stage"><canvas id="gisk-canvas" tabindex="0" style="cursor:grab;" aria-label="Sobreposição de ortofoto, máscara temática e polígonos"></canvas></div>
+        <details style="margin-top:12px;"><summary>Catálogo de capacidades do GIS-K</summary><ul id="gisk-catalog-list"></ul></details>
+        <details style="margin-top:8px;"><summary>Manifesto de proveniência e metadados</summary><pre id="gisk-manifest" style="max-height:280px;overflow:auto;font-size:12px;"></pre></details>
       </section>
       <footer class="legal-footer"><div><strong>Paralaxe · Motor de reconstrução: OpenDroneMap.</strong><span>Aplicação independente de José Pedro Trindade · OpenDroneMap e seus contribuidores mantêm os créditos do motor · Modificado em 27/11/2026 com assistência de IA · Sem garantia.</span></div><nav aria-label="Licença e código-fonte"><a href="/LICENSE">Licença AGPL v3</a><a href="https://github.com/jpereiratrindade/ODM/tree/feat/local-gui">Histórico de origem</a><a href="https://github.com/OpenDroneMap/ODM">Projeto original</a></nav></footer>
     </main>
