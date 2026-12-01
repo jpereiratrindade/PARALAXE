@@ -199,6 +199,11 @@
     if (!container || !classifyCapSchema || !methodSel) return;
     const props = classifyCapSchema.input_schema?.properties || {};
     const method = methodSel.value;
+    const guidance = el('gisk-method-guidance');
+    if (guidance) {
+      const mg = classifyCapSchema.method_guidance?.[method];
+      guidance.textContent = mg ? `Indicação de uso: ${mg}` : (classifyCapSchema.usage_guidance || '');
+    }
     const sampleBar = el('gisk-sample-bar');
     if (sampleBar) sampleBar.hidden = (method !== 'supervised_knn');
     const allowed = METHOD_PARAM_GROUPS[method] ||
@@ -299,7 +304,8 @@
       list.innerHTML = '';
       for (const cap of (cat.capabilities || [])) {
         const li = document.createElement('li');
-        li.innerHTML = `<strong>${cap.name}</strong> (<code>${cap.id}</code> · ${cap.development_status}) — ${cap.description}`;
+        const guide = cap.usage_guidance ? `<br><small class="muted">Indicação de uso: ${cap.usage_guidance}</small>` : '';
+        li.innerHTML = `<strong>${cap.name}</strong> (<code>${cap.id}</code> · ${cap.development_status}) — ${cap.description}${guide}`;
         list.appendChild(li);
         if (cap.id === 'gisk.classify_raster') {
           classifyCapSchema = cap;
